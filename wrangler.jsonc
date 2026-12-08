@@ -2,6 +2,14 @@
   "name": "deardiary",
   "main": "worker.mjs",
   "compatibility_date": "2026-01-01",
+  "keep_vars": true,
+  "vars": {
+    "AI_PROVIDER": "openai",
+    "AI_BASE_URL": "https://api.deepseek.com",
+    "AI_MODEL": "deepseek-flash",
+    "DAILY_CHAT_LIMIT": "30",
+    "DAILY_ORGANIZE_LIMIT": "60"
+  },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS"
