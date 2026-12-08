@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#faf8f5" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="DearDiary" />
+  <title>DearDiary · 安静的私人记录本</title>
+  <link rel="stylesheet" href="/styles.css?v=7" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand" id="brandHome" title="回到树洞">
+          <span class="brand-dot"></span>
+          <span class="brand-name">DearDiary</span>
+        </div>
+
+        <nav class="nav-tabs" aria-label="视图切换">
+          <button class="nav-tab active" data-view="stream">树洞</button>
+          <button class="nav-tab" data-view="diaries">日记</button>
+          <button class="nav-tab" data-view="todos">
+            待办 <span class="tab-badge hidden" id="todoBadge">0</span>
+          </button>
+          <button class="nav-tab" data-view="gallery">灵感墙</button>
+          <button class="nav-tab" data-view="links">收藏</button>
+        </nav>
+
+        <div class="topbar-actions">
+          <div class="search-box">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="M20 20l-3.5-3.5"></path>
+            </svg>
+            <input
+              type="text"
+              id="searchInput"
+              placeholder="找回某句话、日记或图片..."
+              autocomplete="off"
+            />
+            <button class="search-clear hidden" id="searchClear" title="清空">×</button>
+            <button class="search-ai-btn hidden" id="aiSearchBtn" title="让 AI 用模糊记忆帮你找">AI 找</button>
+          </div>
+
+          <button class="btn-soft" id="openChatBtn" title="困惑的时候聊一聊">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
+            </svg>
+            <span>聊一聊</span>
+          </button>
+
+
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="main-content">
+      <!-- AI Search Result Banner -->
+      <div class="ai-recall-banner hidden" id="aiRecallBanner">
+        <div class="ai-recall-body">
+          <div class="ai-recall-text" id="aiRecallText"></div>
+          <div class="ai-recall-diaries hidden" id="aiRecallDiaries"></div>
+        </div>
+        <button class="btn-link" id="clearAiRecallBtn">回到全部记录</button>
+      </div>
+
+      <!-- STREAM VIEW (树洞) -->
+      <section class="view-section active" id="view-stream">
+        <div class="composer-card" id="composerDropzone">
+          <textarea
+            id="composerInput"
+            rows="3"
+            placeholder="像给自己发微信一样，随手记下此刻的情绪、想法，或直接 Cmd+V 粘贴截图和文章链接..."
+          ></textarea>
+
+          <div class="composer-checklist hidden" id="composerChecklist"></div>
+
+          <div class="composer-previews hidden" id="composerPreviews"></div>
+
+          <div class="composer-footer">
+            <div class="composer-tools">
+              <label class="tool-btn" title="添加图片或截图">
+                <input type="file" id="imageFileInput" accept="image/*" multiple hidden />
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+                  <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                  <path d="M21 15l-5-5L5 21"></path>
+                </svg>
+                <span>图片</span>
+              </label>
+              <button class="tool-btn" id="insertTodoBtn" type="button" title="添加可勾选的待办或清单">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <rect x="3" y="5" width="14" height="14" rx="2.5"></rect>
+                  <path d="M7 12l2.5 2.5L14 9"></path>
+                </svg>
+                <span>清单 / 待办</span>
+              </button>
+            </div>
+
+            <div class="composer-right">
+              <span class="composer-hint">Enter 记下 · ⌘ + Enter 换行</span>
+              <button class="btn-primary" id="submitEntryBtn" type="button">记下</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="stream-list" id="streamList"></div>
+      </section>
+
+      <!-- DIARIES VIEW (长篇日记 / 文章写作) -->
+      <section class="view-section" id="view-diaries">
+        <div id="diaryListView">
+          <div class="section-header section-header-row">
+            <div>
+              <h2>日记本</h2>
+              <p class="section-sub">沉下心写一段完整的日子、想法或长文</p>
+            </div>
+            <button class="btn-primary" id="newDiaryBtn" type="button">+ 写一篇日记</button>
+          </div>
+          <div class="diary-list" id="diaryList"></div>
+        </div>
+
+        <div id="diaryEditorView" class="diary-editor-shell hidden">
+          <div class="editor-topbar">
+            <button class="btn-link" id="backToDiariesBtn" type="button">← 返回日记列表</button>
+            <div class="editor-status-right">
+              <span class="editor-meta-text" id="diaryWordCount">0 字</span>
+              <span class="editor-meta-text" id="diarySaveStatus">已保存</span>
+              <button class="btn-link danger-link" id="deleteDiaryBtn" type="button">删除</button>
+              <button class="btn-primary" id="finishDiaryBtn" type="button">保存</button>
+            </div>
+          </div>
+
+          <div class="editor-paper">
+            <div class="editor-date-row">
+              <input type="date" id="diaryDateInput" class="editor-date-input" />
+              <div class="editor-quiet-meta" id="diaryQuietMeta"></div>
+            </div>
+
+            <input
+              type="text"
+              id="diaryTitleInput"
+              class="editor-title-input"
+              placeholder="给这篇日记起个标题..."
+              autocomplete="off"
+            />
+
+            <div class="editor-toolbar" id="editorToolbar" role="toolbar" aria-label="文本格式">
+              <button type="button" class="fmt-btn" data-cmd="formatBlock" data-val="H2" title="小标题">H2</button>
+              <button type="button" class="fmt-btn" data-cmd="formatBlock" data-val="P" title="正文">正文</button>
+              <span class="fmt-sep"></span>
+              <button type="button" class="fmt-btn" data-cmd="bold" title="加粗 (⌘B)"><strong>B</strong></button>
+              <button type="button" class="fmt-btn" data-cmd="italic" title="斜体 (⌘I)"><em>I</em></button>
+              <button type="button" class="fmt-btn" data-cmd="hiliteColor" data-val="#f7ebd2" title="暖色高亮">高亮</button>
+              <span class="fmt-sep"></span>
+              <button type="button" class="fmt-btn" data-cmd="formatBlock" data-val="BLOCKQUOTE" title="引用">引用</button>
+              <button type="button" class="fmt-btn" data-cmd="insertUnorderedList" title="无序列表">• 列表</button>
+              <button type="button" class="fmt-btn" data-cmd="insertOrderedList" title="有序列表">1. 列表</button>
+              <button type="button" class="fmt-btn" data-cmd="insertHorizontalRule" title="分割线">—</button>
+              <span class="fmt-sep"></span>
+              <label class="fmt-btn" title="插入图片（也支持直接 Cmd+V 粘贴）">
+                <input type="file" id="diaryImageInput" accept="image/*" hidden />
+                插图
+              </label>
+            </div>
+
+            <div
+              id="diaryContentEditor"
+              class="editor-canvas"
+              contenteditable="true"
+              data-placeholder="今天发生了什么，或者心里在想些什么？可以直接粘贴图片..."
+            ></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TODOS VIEW -->
+      <section class="view-section" id="view-todos">
+        <div class="section-header">
+          <div>
+            <h2>待办清单</h2>
+            <p class="section-sub">树洞和日记里提到的待办，也会被悄悄整理到这里</p>
+          </div>
+        </div>
+
+        <form class="quick-todo-form" id="quickTodoForm">
+          <input type="text" id="quickTodoInput" placeholder="加一条待办，按回车保存..." autocomplete="off" />
+          <button type="submit" class="btn-primary">添加</button>
+        </form>
+
+        <div class="todo-list" id="todoList"></div>
+      </section>
+
+      <!-- GALLERY VIEW -->
+      <section class="view-section" id="view-gallery">
+        <div class="section-header">
+          <div>
+            <h2>灵感墙</h2>
+            <p class="section-sub">你随手存下的美丽图片与截图</p>
+          </div>
+        </div>
+        <div class="gallery-grid" id="galleryGrid"></div>
+      </section>
+
+      <!-- LINKS VIEW -->
+      <section class="view-section" id="view-links">
+        <div class="section-header">
+          <div>
+            <h2>网页与文章收藏</h2>
+            <p class="section-sub">丢进树洞里的好文章链接，会自动收纳到这里</p>
+          </div>
+        </div>
+        <div class="links-list" id="linksList"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Quiet Companion Chat Drawer -->
+  <div class="drawer-backdrop hidden" id="chatBackdrop"></div>
+  <aside class="chat-drawer" id="chatDrawer" aria-hidden="true">
+    <div class="drawer-header">
+      <div>
+        <div class="drawer-title" id="companionTitle">和「留白」聊一聊</div>
+        <div class="drawer-sub">它默默读过你的日记和树洞，只在你需要时开口</div>
+      </div>
+      <div class="drawer-actions">
+        <button class="btn-link" id="clearChatBtn" title="开启新对话">清空</button>
+        <button class="btn-icon" id="closeChatBtn" aria-label="关闭">×</button>
+      </div>
+    </div>
+
+    <div class="chat-messages" id="chatMessages"></div>
+
+    <form class="chat-input-bar" id="chatForm">
+      <textarea
+        id="chatInput"
+        rows="2"
+        placeholder="最近在纠结什么，或者想聊聊哪段记录..."
+      ></textarea>
+      <button type="submit" class="btn-primary" id="chatSendBtn">发送</button>
+    </form>
+  </aside>
+
+  <!-- Image Lightbox -->
+  <div class="lightbox hidden" id="lightbox">
+    <button class="lightbox-close" id="lightboxClose" aria-label="关闭">×</button>
+    <img id="lightboxImg" src="" alt="预览图片" />
+    <div class="lightbox-caption" id="lightboxCaption"></div>
+  </div>
+
+  <!-- Subtle Toast -->
+  <div class="toast hidden" id="toast"></div>
+
+  <script type="module" src="/app.js?v=7"></script>
+</body>
+</html>

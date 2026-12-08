@@ -1,0 +1,11 @@
+{
+  "outputDirectory": "public",
+  "headers": [
+    {
+      "source": "/(.*)\\.(html|css|js)",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache" }
+      ]
+    }
+  ]
+}
