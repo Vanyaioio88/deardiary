@@ -4,7 +4,7 @@ import {
   compressImageFile,
   downscaleDataUrlForAi,
   downloadTextFile,
-  buildMarkdownExport,
+  buildHtmlExport,
 } from './storage.js';
 
 const state = {
@@ -1424,11 +1424,11 @@ function bindEvents() {
     }
   });
 
-  // Quiet Footer: Backup / Restore / Export Markdown
-  $('exportMdBtn').addEventListener('click', () => {
-    const md = buildMarkdownExport(state);
-    downloadTextFile(`DearDiary-${todayStr()}.md`, md, 'text/markdown; charset=utf-8');
-    showToast('已导出 Markdown');
+  // Quiet Footer: Backup / Restore / Export Illustrated HTML
+  $('exportHtmlBtn').addEventListener('click', () => {
+    const html = buildHtmlExport(state);
+    downloadTextFile(`DearDiary-${todayStr()}.html`, html, 'text/html; charset=utf-8');
+    showToast('已导出图文 HTML，双击即可离线阅读或打印 PDF');
   });
 
   $('exportJsonBtn').addEventListener('click', () => {
