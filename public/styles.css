@@ -1586,7 +1586,23 @@ html, body {
   .entry-card {
     padding: 14px 15px 12px;
   }
-  .entry-actions {
+  .entry-card .quiet-pill {
+    display: none;
+  }
+  .entry-card .entry-actions {
+    display: none;
+    opacity: 0;
+  }
+  .entry-card.selected {
+    background: #efeae0;
+    border-color: #dcd2c3;
+    border-left-color: var(--accent);
+  }
+  .entry-card.selected .quiet-pill {
+    display: inline-flex;
+  }
+  .entry-card.selected .entry-actions {
+    display: flex;
     opacity: 1;
   }
   .section-header-row {

@@ -1364,6 +1364,17 @@ function bindEvents() {
     const starter = e.target.closest('[data-starter]');
     if (starter) {
       sendChatMessage(starter.dataset.starter);
+      return;
+    }
+
+    // Tap to select/deselect an entry card (reveals quiet tags & actions on mobile)
+    const entryCard = e.target.closest('.entry-card');
+    if (entryCard && !e.target.closest('a, button, input, label')) {
+      const wasSelected = entryCard.classList.contains('selected');
+      document.querySelectorAll('.entry-card.selected').forEach((el) => el.classList.remove('selected'));
+      if (!wasSelected) entryCard.classList.add('selected');
+    } else if (!entryCard) {
+      document.querySelectorAll('.entry-card.selected').forEach((el) => el.classList.remove('selected'));
     }
   });
 
