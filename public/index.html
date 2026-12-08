@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="DearDiary" />
   <title>DearDiary · 安静的私人记录本</title>
-  <link rel="stylesheet" href="/styles.css?v=7" />
+  <link rel="stylesheet" href="/styles.css?v=8" />
 </head>
 <body>
   <div class="app-shell">
@@ -218,6 +218,20 @@
         <div class="links-list" id="linksList"></div>
       </section>
     </main>
+
+    <footer class="quiet-footer">
+      <span>日记与图片仅保存在当前浏览器本地，换设备或清缓存会丢失</span>
+      <span class="footer-links">
+        <button type="button" class="footer-link" id="exportJsonBtn">备份数据</button>
+        <span aria-hidden="true">·</span>
+        <label class="footer-link">
+          <input type="file" id="importJsonInput" accept="application/json" hidden />
+          恢复备份
+        </label>
+        <span aria-hidden="true">·</span>
+        <button type="button" class="footer-link" id="exportMdBtn">导出 Markdown</button>
+      </span>
+    </footer>
   </div>
 
   <!-- Quiet Companion Chat Drawer -->
@@ -256,6 +270,6 @@
   <!-- Subtle Toast -->
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="/app.js?v=7"></script>
+  <script type="module" src="/app.js?v=8"></script>
 </body>
 </html>

@@ -1424,6 +1424,53 @@ function bindEvents() {
     }
   });
 
+  // Quiet Footer: Backup / Restore / Export Markdown
+  $('exportMdBtn').addEventListener('click', () => {
+    const md = buildMarkdownExport(state);
+    downloadTextFile(`DearDiary-${todayStr()}.md`, md, 'text/markdown; charset=utf-8');
+    showToast('已导出 Markdown');
+  });
+
+  $('exportJsonBtn').addEventListener('click', () => {
+    const backup = JSON.stringify(
+      {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        settings: state.settings,
+        entries: state.entries,
+        diaries: state.diaries,
+        todos: state.todos,
+        chatHistory: state.chatHistory,
+      },
+      null,
+      2
+    );
+    downloadTextFile(`DearDiary-backup-${todayStr()}.json`, backup, 'application/json; charset=utf-8');
+    showToast('已导出本地备份文件');
+  });
+
+  $('importJsonInput').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      if (!Array.isArray(parsed.entries) && !Array.isArray(parsed.diaries)) {
+        throw new Error('不是有效的 DearDiary 备份文件');
+      }
+      state.settings = { ...state.settings, ...(parsed.settings || {}) };
+      state.entries = Array.isArray(parsed.entries) ? parsed.entries : [];
+      state.diaries = Array.isArray(parsed.diaries) ? parsed.diaries : [];
+      state.todos = Array.isArray(parsed.todos) ? parsed.todos : [];
+      state.chatHistory = Array.isArray(parsed.chatHistory) ? parsed.chatHistory : [];
+      await persist();
+      renderAll();
+      showToast('本地备份已恢复');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
   // Lightbox
   $('lightboxClose').addEventListener('click', () => $('lightbox').classList.add('hidden'));
   $('lightbox').addEventListener('click', (e) => {

@@ -1472,6 +1472,46 @@ html, body {
   box-shadow: var(--shadow-md);
 }
 
+/* Quiet Footer */
+.quiet-footer {
+  max-width: 740px;
+  margin: 0 auto;
+  padding: 0 20px calc(28px + env(safe-area-inset-bottom));
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 10px;
+  opacity: 0.85;
+}
+
+.footer-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.footer-link {
+  border: none;
+  background: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: rgba(110, 101, 94, 0.35);
+  text-underline-offset: 3px;
+}
+
+.footer-link:hover {
+  color: var(--accent);
+  text-decoration-color: var(--accent);
+}
+
 @media (max-width: 780px) {
   .topbar-inner {
     padding: 10px 14px;
