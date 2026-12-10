@@ -3,12 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#f5f6f9" />
+  <meta name="theme-color" id="themeColorMeta" content="#f5f6f9" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="DearDiary" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
   <title>DearDiary · 安静的私人记录本</title>
-  <link rel="stylesheet" href="/styles.css?v=13" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('deardiary_theme');
+        if (t === 'dark' || t === 'light') {
+          document.documentElement.setAttribute('data-theme', t);
+        }
+        var isDark = t === 'dark' || (!t && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        var meta = document.getElementById('themeColorMeta');
+        if (meta && isDark) meta.setAttribute('content', '#12141a');
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/styles.css?v=14" />
 </head>
 <body>
   <div class="app-shell">
@@ -53,7 +69,15 @@
             <span>聊一聊</span>
           </button>
 
-
+          <button class="btn-icon" id="themeToggleBtn" title="切换浅色 / 深色模式" aria-label="切换浅色或深色模式">
+            <svg class="icon-sm theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+            <svg class="icon-sm theme-icon-sun hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+            </svg>
+          </button>
         </div>
       </div>
     </header>
@@ -220,17 +244,22 @@
     </main>
 
     <footer class="quiet-footer">
-      <span>日记与图片仅保存在当前浏览器本地，换设备或清缓存会丢失</span>
-      <span class="footer-links">
-        <button type="button" class="footer-link" id="exportJsonBtn">备份数据</button>
-        <span aria-hidden="true">·</span>
-        <label class="footer-link">
-          <input type="file" id="importJsonInput" accept="application/json" hidden />
-          恢复备份
-        </label>
-        <span aria-hidden="true">·</span>
-        <button type="button" class="footer-link" id="exportHtmlBtn">导出图文 HTML</button>
-      </span>
+      <button type="button" class="backup-reminder hidden" id="backupReminder"></button>
+      <div class="footer-row">
+        <span>日记与图片仅保存在当前浏览器本地，换设备或清缓存会丢失</span>
+        <span class="footer-links">
+          <button type="button" class="footer-link" id="exportJsonBtn">备份数据</button>
+          <span aria-hidden="true">·</span>
+          <label class="footer-link">
+            <input type="file" id="importJsonInput" accept="application/json" hidden />
+            恢复备份
+          </label>
+          <span aria-hidden="true">·</span>
+          <button type="button" class="footer-link" id="exportHtmlBtn">导出图文 HTML</button>
+          <span aria-hidden="true">·</span>
+          <button type="button" class="footer-link" id="privacyLockBtn">隐私锁</button>
+        </span>
+      </div>
     </footer>
   </div>
 
@@ -262,13 +291,74 @@
   <!-- Image Lightbox -->
   <div class="lightbox hidden" id="lightbox">
     <button class="lightbox-close" id="lightboxClose" aria-label="关闭">×</button>
+    <div class="lightbox-counter hidden" id="lightboxCounter"></div>
+    <button class="lightbox-nav lightbox-prev hidden" id="lightboxPrev" aria-label="上一张">‹</button>
     <img id="lightboxImg" src="" alt="预览图片" />
-    <div class="lightbox-caption" id="lightboxCaption"></div>
+    <button class="lightbox-nav lightbox-next hidden" id="lightboxNext" aria-label="下一张">›</button>
+    <div class="lightbox-caption hidden" id="lightboxCaption"></div>
+  </div>
+
+  <!-- Privacy Lock Screen -->
+  <div class="lock-screen hidden" id="lockScreen" aria-modal="true" role="dialog">
+    <div class="lock-card">
+      <div class="lock-brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">DearDiary</span>
+      </div>
+      <div class="lock-prompt" id="lockPrompt">输入 4 位隐私密码</div>
+      <div class="pin-dots" id="lockPinDots">
+        <span></span><span></span><span></span><span></span>
+      </div>
+      <div class="lock-error" id="lockError"></div>
+      <div class="pin-keypad" id="lockKeypad">
+        <button type="button" class="pin-key" data-pin="1">1</button>
+        <button type="button" class="pin-key" data-pin="2">2</button>
+        <button type="button" class="pin-key" data-pin="3">3</button>
+        <button type="button" class="pin-key" data-pin="4">4</button>
+        <button type="button" class="pin-key" data-pin="5">5</button>
+        <button type="button" class="pin-key" data-pin="6">6</button>
+        <button type="button" class="pin-key" data-pin="7">7</button>
+        <button type="button" class="pin-key" data-pin="8">8</button>
+        <button type="button" class="pin-key" data-pin="9">9</button>
+        <button type="button" class="pin-key pin-key-ghost" data-pin="clear">清空</button>
+        <button type="button" class="pin-key" data-pin="0">0</button>
+        <button type="button" class="pin-key pin-key-ghost" data-pin="back">⌫</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Privacy Lock Setup Modal -->
+  <div class="modal-backdrop hidden" id="lockModal">
+    <div class="modal-card lock-modal-card">
+      <div class="modal-header">
+        <h3 id="lockModalTitle">设置本地隐私锁</h3>
+        <button type="button" class="btn-icon" id="closeLockModalBtn" aria-label="关闭">×</button>
+      </div>
+      <div class="lock-modal-body">
+        <p class="lock-modal-desc" id="lockModalDesc">开启后，每次打开页面需输入 4 位数字密码。密码仅以哈希形式保存在当前浏览器本地，忘记无法找回。</p>
+        <div id="lockSetupFields" class="lock-setup-fields">
+          <div class="form-row">
+            <label id="lockPin1Label" for="lockPinInput1">输入 4 位数字密码</label>
+            <input type="password" id="lockPinInput1" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="••••" autocomplete="off" />
+          </div>
+          <div class="form-row" id="lockPin2Row">
+            <label for="lockPinInput2">再次确认密码</label>
+            <input type="password" id="lockPinInput2" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="••••" autocomplete="off" />
+          </div>
+          <div class="lock-modal-error" id="lockModalError"></div>
+        </div>
+        <div class="lock-modal-actions" id="lockModalActions">
+          <button type="button" class="btn-soft hidden" id="lockNowBtn">立即锁定</button>
+          <button type="button" class="btn-link danger-link hidden" id="disableLockBtn">关闭隐私锁</button>
+          <button type="button" class="btn-primary" id="saveLockBtn">开启隐私锁</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Subtle Toast -->
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="/app.js?v=12"></script>
+  <script type="module" src="/app.js?v=13"></script>
 </body>
 </html>

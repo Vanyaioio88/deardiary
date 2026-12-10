@@ -8,6 +8,9 @@ export const DEFAULT_LOCAL_STATE = {
   settings: {
     silentOrganize: true,
     companionName: '留白',
+    theme: 'auto',
+    lastBackupAt: null,
+    lockHash: null,
   },
   entries: [],
   diaries: [],

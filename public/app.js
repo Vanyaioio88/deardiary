@@ -8,7 +8,13 @@ import {
 } from './storage.js';
 
 const state = {
-  settings: { silentOrganize: true, companionName: '留白' },
+  settings: {
+    silentOrganize: true,
+    companionName: '留白',
+    theme: 'auto',
+    lastBackupAt: null,
+    lockHash: null,
+  },
   entries: [],
   diaries: [],
   todos: [],
@@ -17,6 +23,7 @@ const state = {
   activeView: 'stream',
   activeDiaryId: null,
   editingEntryId: null,
+  editDraft: null,
   searchQuery: '',
   aiMatchedEntryIds: null,
   aiMatchedDiaryIds: null,
@@ -26,6 +33,9 @@ const state = {
   diaryDirty: false,
   diaryIsNew: false,
   diaryInitialSnapshot: null,
+  galleryItems: [],
+  lightbox: { items: [], index: 0, touchStartX: 0 },
+  lockBuffer: '',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -126,6 +136,217 @@ function todayStr() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+// --- Theme (Dark / Light / Auto) ---
+function isEffectiveDark(theme = state.settings.theme) {
+  if (theme === 'dark') return true;
+  if (theme === 'light') return false;
+  return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+}
+
+function applyTheme(theme = state.settings.theme || 'auto') {
+  const root = document.documentElement;
+  if (theme === 'dark' || theme === 'light') {
+    root.setAttribute('data-theme', theme);
+    try { localStorage.setItem('deardiary_theme', theme); } catch {}
+  } else {
+    root.removeAttribute('data-theme');
+    try { localStorage.removeItem('deardiary_theme'); } catch {}
+  }
+  const dark = isEffectiveDark(theme);
+  const meta = $('themeColorMeta');
+  if (meta) meta.setAttribute('content', dark ? '#12141a' : '#f5f6f9');
+  const btn = $('themeToggleBtn');
+  if (btn) {
+    btn.querySelector('.theme-icon-moon')?.classList.toggle('hidden', dark);
+    btn.querySelector('.theme-icon-sun')?.classList.toggle('hidden', !dark);
+    btn.title = dark ? '切换为浅色模式' : '切换为深色模式';
+  }
+}
+
+async function toggleTheme() {
+  const next = isEffectiveDark() ? 'light' : 'dark';
+  state.settings.theme = next;
+  applyTheme(next);
+  await persist();
+  showToast(next === 'dark' ? '已切换为深色模式' : '已切换为浅色模式', 1800);
+}
+
+// --- Backup Reminder ---
+function renderBackupReminder() {
+  const el = $('backupReminder');
+  if (!el) return;
+  const total = state.entries.length + state.diaries.length;
+  if (total < 3) {
+    el.classList.add('hidden');
+    return;
+  }
+  const now = Date.now();
+  if (state.settings.lastBackupAt) {
+    const daysSince = Math.floor((now - new Date(state.settings.lastBackupAt).getTime()) / 86400000);
+    if (daysSince >= 14) {
+      el.textContent = `距离上次备份已过去 ${daysSince} 天，点此备份一次`;
+      el.classList.remove('hidden');
+      return;
+    }
+    el.classList.add('hidden');
+    return;
+  }
+  const timestamps = [
+    ...state.entries.map((e) => new Date(e.createdAt).getTime()),
+    ...state.diaries.map((d) => new Date(d.createdAt || d.date || now).getTime()),
+  ].filter((t) => Number.isFinite(t));
+  const oldestDays = timestamps.length ? Math.floor((now - Math.min(...timestamps)) / 86400000) : 0;
+  if (oldestDays >= 3 || total >= 10) {
+    el.textContent = `已有 ${total} 条本地记录尚未备份，建议点此备份数据`;
+    el.classList.remove('hidden');
+  } else {
+    el.classList.add('hidden');
+  }
+}
+
+// --- Local 4-Digit Privacy Lock ---
+async function hashPin(pin) {
+  const raw = `deardiary-local-pin-v1:${pin}`;
+  if (crypto?.subtle) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+    return Array.from(new Uint8Array(buf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  let h = 2166136261;
+  for (let i = 0; i < raw.length; i += 1) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `fnv-${(h >>> 0).toString(16)}`;
+}
+
+function updatePrivacyLockButton() {
+  const btn = $('privacyLockBtn');
+  if (!btn) return;
+  btn.textContent = state.settings.lockHash ? '隐私锁 · 已开' : '隐私锁';
+}
+
+function renderLockDots() {
+  const dots = $('lockPinDots')?.querySelectorAll('span') || [];
+  dots.forEach((dot, i) => dot.classList.toggle('filled', i < state.lockBuffer.length));
+}
+
+function showLockScreen() {
+  state.lockBuffer = '';
+  renderLockDots();
+  $('lockError').textContent = '';
+  $('lockScreen').classList.remove('hidden');
+  document.querySelector('.app-shell')?.classList.add('locked');
+}
+
+function hideLockScreen() {
+  state.lockBuffer = '';
+  renderLockDots();
+  $('lockError').textContent = '';
+  $('lockScreen').classList.add('hidden');
+  document.querySelector('.app-shell')?.classList.remove('locked');
+}
+
+async function handleLockPinKey(key) {
+  if ($('lockScreen').classList.contains('hidden')) return;
+  $('lockError').textContent = '';
+  if (key === 'clear') {
+    state.lockBuffer = '';
+    renderLockDots();
+    return;
+  }
+  if (key === 'back') {
+    state.lockBuffer = state.lockBuffer.slice(0, -1);
+    renderLockDots();
+    return;
+  }
+  if (!/^[0-9]$/.test(key) || state.lockBuffer.length >= 4) return;
+  state.lockBuffer += key;
+  renderLockDots();
+  if (state.lockBuffer.length === 4) {
+    const entered = state.lockBuffer;
+    const hashed = await hashPin(entered);
+    if (hashed === state.settings.lockHash) {
+      hideLockScreen();
+    } else {
+      $('lockError').textContent = '密码不对，再试一次';
+      setTimeout(() => {
+        state.lockBuffer = '';
+        renderLockDots();
+      }, 320);
+    }
+  }
+}
+
+function openLockModal() {
+  const isEnabled = Boolean(state.settings.lockHash);
+  $('lockPinInput1').value = '';
+  $('lockPinInput2').value = '';
+  $('lockModalError').textContent = '';
+  if (isEnabled) {
+    $('lockModalTitle').textContent = '管理本地隐私锁';
+    $('lockModalDesc').textContent = '隐私锁已开启。你可以立即锁定页面，或输入当前 4 位密码关闭隐私锁。';
+    $('lockPin1Label').textContent = '输入当前 4 位密码以关闭';
+    $('lockPin2Row').classList.add('hidden');
+    $('lockNowBtn').classList.remove('hidden');
+    $('disableLockBtn').classList.remove('hidden');
+    $('saveLockBtn').classList.add('hidden');
+  } else {
+    $('lockModalTitle').textContent = '设置本地隐私锁';
+    $('lockModalDesc').textContent = '开启后，每次打开页面需输入 4 位数字密码。密码仅以哈希形式保存在当前浏览器本地，忘记无法找回。';
+    $('lockPin1Label').textContent = '输入 4 位数字密码';
+    $('lockPin2Row').classList.remove('hidden');
+    $('lockNowBtn').classList.add('hidden');
+    $('disableLockBtn').classList.add('hidden');
+    $('saveLockBtn').classList.remove('hidden');
+  }
+  $('lockModal').classList.remove('hidden');
+  setTimeout(() => $('lockPinInput1').focus(), 60);
+}
+
+function closeLockModal() {
+  $('lockModal').classList.add('hidden');
+}
+
+// --- Lightbox (Multi-image + Swipe + Keyboard) ---
+function openLightbox(items, startIndex = 0) {
+  if (!items || items.length === 0) return;
+  state.lightbox.items = items;
+  state.lightbox.index = Math.max(0, Math.min(startIndex, items.length - 1));
+  renderLightbox();
+  $('lightbox').classList.remove('hidden');
+}
+
+function renderLightbox() {
+  const { items, index } = state.lightbox;
+  const item = items[index];
+  if (!item) return;
+  $('lightboxImg').src = item.url;
+  const capEl = $('lightboxCaption');
+  const cap = (item.caption || '').trim();
+  capEl.textContent = cap;
+  capEl.classList.toggle('hidden', !cap);
+  const multi = items.length > 1;
+  $('lightboxPrev').classList.toggle('hidden', !multi);
+  $('lightboxNext').classList.toggle('hidden', !multi);
+  const counter = $('lightboxCounter');
+  counter.textContent = `${index + 1} / ${items.length}`;
+  counter.classList.toggle('hidden', !multi);
+}
+
+function stepLightbox(delta) {
+  const len = state.lightbox.items.length;
+  if (len <= 1) return;
+  state.lightbox.index = (state.lightbox.index + delta + len) % len;
+  renderLightbox();
+}
+
+function closeLightbox() {
+  $('lightbox').classList.add('hidden');
+  state.lightbox.items = [];
+}
+
 // --- Startup: Load from browser IndexedDB + check stateless AI proxy status ---
 async function bootstrap() {
   const local = await loadLocalData();
@@ -134,6 +355,11 @@ async function bootstrap() {
   state.diaries = local.diaries;
   state.todos = local.todos;
   state.chatHistory = local.chatHistory;
+  applyTheme(state.settings.theme || 'auto');
+  updatePrivacyLockButton();
+  if (state.settings.lockHash) {
+    showLockScreen();
+  }
   renderAll();
 
   try {
@@ -329,6 +555,8 @@ function renderAll() {
   renderGallery();
   renderLinks();
   renderChat();
+  renderBackupReminder();
+  updatePrivacyLockButton();
   $('companionTitle').textContent = `和「${state.settings.companionName || '留白'}」聊一聊`;
 }
 
@@ -436,27 +664,80 @@ function renderStream() {
 }
 
 function renderEntryCard(entry) {
-  const isEditing = state.editingEntryId === entry.id;
-  const textHtml = isEditing
-    ? `
+  const isEditing = state.editingEntryId === entry.id && state.editDraft?.entryId === entry.id;
+  const draft = isEditing ? state.editDraft : null;
+
+  let textHtml = '';
+  if (isEditing) {
+    const editTodosHtml = draft.todos.length
+      ? `
+        <div class="entry-edit-checklist">
+          ${draft.todos
+            .map(
+              (t, idx) => `
+            <div class="composer-check-row">
+              <span class="composer-check-box"></span>
+              <input
+                type="text"
+                class="composer-check-input"
+                data-edit-todo-id="${t.id}"
+                value="${escapeHtml(t.text)}"
+                placeholder="${idx === 0 ? '输入待办或清单项...' : '继续添加...'}"
+              />
+              <button type="button" class="composer-check-remove" data-edit-remove-todo="${t.id}" title="移除">×</button>
+            </div>
+          `
+            )
+            .join('')}
+          <button type="button" class="composer-check-add" data-edit-add-todo>+ 再加一项</button>
+        </div>
+      `
+      : '';
+
+    const editImagesHtml = draft.images.length
+      ? `
+        <div class="entry-edit-images">
+          ${draft.images
+            .map(
+              (img) => `
+            <div class="preview-item">
+              <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.name || '图片')}" />
+              <button type="button" class="preview-remove" data-edit-remove-img="${img.id}" title="移除图片">×</button>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      `
+      : '';
+
+    textHtml = `
       <div class="entry-edit-box">
-        <textarea class="entry-edit-textarea" id="entryEditInput" rows="3" placeholder="写点什么...">${escapeHtml(entry.text || '')}</textarea>
+        <textarea class="entry-edit-textarea" id="entryEditInput" rows="3" placeholder="写点什么...">${escapeHtml(draft.text || '')}</textarea>
+        ${editTodosHtml}
+        ${editImagesHtml}
         <div class="entry-edit-actions">
-          <span class="entry-edit-hint">⌘ + Enter 保存 · Esc 取消</span>
+          <div class="entry-edit-tools">
+            <label class="tool-btn" title="添加图片">
+              <input type="file" id="editImageFileInput" accept="image/*" multiple hidden />
+              <span>+ 图片</span>
+            </label>
+            <button type="button" class="tool-btn" data-edit-add-todo>+ 清单</button>
+          </div>
           <div class="entry-edit-btns">
             <button type="button" class="entry-action-btn" data-cancel-edit>取消</button>
             <button type="button" class="btn-primary btn-xs" data-save-edit="${entry.id}">保存</button>
           </div>
         </div>
       </div>
-    `
-    : entry.text
-      ? `<div class="entry-text">${linkifyText(entry.text)}</div>`
-      : '';
+    `;
+  } else if (entry.text) {
+    textHtml = `<div class="entry-text">${linkifyText(entry.text)}</div>`;
+  }
 
   const linkedTodos = state.todos.filter((t) => t.sourceEntryId === entry.id);
   let checklistHtml = '';
-  if (linkedTodos.length > 0) {
+  if (!isEditing && linkedTodos.length > 0) {
     checklistHtml = `
       <div class="entry-checklist">
         ${linkedTodos
@@ -474,15 +755,14 @@ function renderEntryCard(entry) {
   }
 
   let imagesHtml = '';
-  if (entry.images && entry.images.length > 0) {
+  if (!isEditing && entry.images && entry.images.length > 0) {
     const singleClass = entry.images.length === 1 ? ' single' : '';
-    const caption = escapeHtml(entry.text || '');
     imagesHtml = `
       <div class="entry-images${singleClass}">
         ${entry.images
           .map(
-            (img) => `
-          <div class="entry-img-wrap" data-lightbox-src="${escapeHtml(img.url)}" data-lightbox-caption="${caption}">
+            (img, idx) => `
+          <div class="entry-img-wrap" data-lightbox-entry="${entry.id}" data-lightbox-idx="${idx}">
             <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.name || '图片')}" loading="lazy" />
           </div>
         `
@@ -559,7 +839,17 @@ function renderEntryCard(entry) {
 }
 
 function startEditEntry(id) {
+  const entry = state.entries.find((e) => e.id === id);
+  if (!entry) return;
   state.editingEntryId = id;
+  state.editDraft = {
+    entryId: id,
+    text: entry.text || '',
+    images: (entry.images || []).map((img) => ({ ...img })),
+    todos: state.todos
+      .filter((t) => t.sourceEntryId === id)
+      .map((t) => ({ id: t.id, text: t.text, done: t.done, source: t.source, createdAt: t.createdAt })),
+  };
   renderStream();
   const ta = $('entryEditInput');
   if (ta) {
@@ -573,32 +863,78 @@ function startEditEntry(id) {
 function cancelEditEntry() {
   if (!state.editingEntryId) return;
   state.editingEntryId = null;
+  state.editDraft = null;
   renderStream();
+}
+
+function addEditTodoItem() {
+  if (!state.editDraft) return;
+  const newId = uid();
+  state.editDraft.todos.push({
+    id: newId,
+    text: '',
+    done: false,
+    source: 'manual',
+    createdAt: new Date().toISOString(),
+  });
+  renderStream();
+  const inp = document.querySelector(`[data-edit-todo-id="${newId}"]`);
+  if (inp) inp.focus();
+}
+
+async function addEditImageFile(file) {
+  if (!state.editDraft || !file || !file.type.startsWith('image/')) return;
+  try {
+    const dataUrl = await compressImageFile(file, 1400, 0.85);
+    state.editDraft.images.push({
+      id: uid(),
+      name: file.name || 'image.png',
+      url: dataUrl,
+    });
+    renderStream();
+  } catch (err) {
+    showToast(err.message);
+  }
 }
 
 async function saveEditEntry(id) {
   const entry = state.entries.find((e) => e.id === id);
-  const ta = $('entryEditInput');
-  if (!entry || !ta) return;
+  const draft = state.editDraft;
+  if (!entry || !draft || draft.entryId !== id) return;
 
-  const newText = ta.value.trim();
-  const hasImages = (entry.images || []).length > 0;
-  const hasTodos = state.todos.some((t) => t.sourceEntryId === id);
-  if (!newText && !hasImages && !hasTodos) {
+  const ta = $('entryEditInput');
+  const newText = (ta ? ta.value : draft.text || '').trim();
+  const cleanedTodos = draft.todos
+    .map((t) => ({ ...t, text: (t.text || '').trim() }))
+    .filter((t) => t.text);
+  const nextImages = draft.images.map(({ id: imgId, name, url }) => ({ id: imgId, name, url }));
+
+  if (!newText && nextImages.length === 0 && cleanedTodos.length === 0) {
     showToast('内容不能为空，如需移除请点删除');
     return;
   }
 
-  const changed = newText !== (entry.text || '');
-  state.editingEntryId = null;
+  const prevTodos = state.todos.filter((t) => t.sourceEntryId === id);
+  const textChanged = newText !== (entry.text || '');
+  const imagesChanged =
+    nextImages.length !== (entry.images || []).length ||
+    nextImages.some((img, i) => img.id !== entry.images[i]?.id || img.url !== entry.images[i]?.url);
+  const todosChanged =
+    cleanedTodos.length !== prevTodos.length ||
+    cleanedTodos.some((t, i) => t.id !== prevTodos[i]?.id || t.text !== prevTodos[i]?.text);
 
-  if (!changed) {
+  state.editingEntryId = null;
+  state.editDraft = null;
+
+  if (!textChanged && !imagesChanged && !todosChanged) {
     renderStream();
     return;
   }
 
+  const now = new Date().toISOString();
   entry.text = newText;
-  entry.editedAt = new Date().toISOString();
+  entry.images = nextImages;
+  entry.editedAt = now;
 
   const existingLinks = new Map((entry.links || []).map((l) => [l.url, l]));
   const urls = extractUrls(newText);
@@ -610,6 +946,26 @@ async function saveEditEntry(id) {
     } catch {}
     return { url: u, title: host, description: '', siteName: host };
   });
+
+  const firstLine = newText.split(/\r?\n/)[0]?.trim().replace(/[:：]+$/, '') || '';
+  const groupTitle = firstLine && firstLine.length <= 24 ? firstLine : '';
+  const prevMap = new Map(prevTodos.map((t) => [t.id, t]));
+  const otherTodos = state.todos.filter((t) => t.sourceEntryId !== id);
+  const syncedTodos = cleanedTodos.map((t) => {
+    const prev = prevMap.get(t.id);
+    return prev
+      ? { ...prev, text: t.text, groupTitle }
+      : {
+          id: t.id,
+          text: t.text,
+          done: false,
+          sourceEntryId: id,
+          groupTitle,
+          source: 'manual',
+          createdAt: now,
+        };
+  });
+  state.todos = [...syncedTodos, ...otherTodos];
 
   await persist();
   renderAll();
@@ -870,6 +1226,7 @@ function renderGallery() {
       });
     }
   }
+  state.galleryItems = items;
 
   if (items.length === 0) {
     grid.innerHTML = `
@@ -883,8 +1240,8 @@ function renderGallery() {
 
   grid.innerHTML = items
     .map(
-      (item) => `
-      <div class="gallery-card" data-lightbox-src="${escapeHtml(item.url)}" data-lightbox-caption="${escapeHtml(item.caption || item.date)}">
+      (item, idx) => `
+      <div class="gallery-card" data-lightbox-gallery="${idx}">
         <img src="${escapeHtml(item.url)}" alt="${escapeHtml(item.name || '图片')}" loading="lazy" />
         <div class="gallery-meta">${escapeHtml(item.caption ? item.caption.slice(0, 48) : item.date)}</div>
       </div>
@@ -1485,10 +1842,32 @@ function bindEvents() {
       return;
     }
 
+    if (e.target.closest('[data-edit-add-todo]')) {
+      addEditTodoItem();
+      return;
+    }
+
+    const rmEditTodo = e.target.closest('[data-edit-remove-todo]');
+    if (rmEditTodo && state.editDraft) {
+      state.editDraft.todos = state.editDraft.todos.filter((t) => t.id !== rmEditTodo.dataset.editRemoveTodo);
+      renderStream();
+      return;
+    }
+
+    const rmEditImg = e.target.closest('[data-edit-remove-img]');
+    if (rmEditImg && state.editDraft) {
+      state.editDraft.images = state.editDraft.images.filter((i) => i.id !== rmEditImg.dataset.editRemoveImg);
+      renderStream();
+      return;
+    }
+
     const delEntry = e.target.closest('[data-delete-entry]');
     if (delEntry) {
       const id = delEntry.dataset.deleteEntry;
-      if (state.editingEntryId === id) state.editingEntryId = null;
+      if (state.editingEntryId === id) {
+        state.editingEntryId = null;
+        state.editDraft = null;
+      }
       state.entries = state.entries.filter((x) => x.id !== id);
       state.todos = state.todos.filter((t) => t.sourceEntryId !== id);
       await persist();
@@ -1513,11 +1892,23 @@ function bindEvents() {
       return;
     }
 
-    const lb = e.target.closest('[data-lightbox-src]');
-    if (lb) {
-      $('lightboxImg').src = lb.dataset.lightboxSrc;
-      $('lightboxCaption').textContent = lb.dataset.lightboxCaption || '';
-      $('lightbox').classList.remove('hidden');
+    const lbEntry = e.target.closest('[data-lightbox-entry]');
+    if (lbEntry) {
+      const entry = state.entries.find((x) => x.id === lbEntry.dataset.lightboxEntry);
+      if (entry && entry.images?.length) {
+        const items = entry.images.map((img) => ({ url: img.url, caption: entry.text || '' }));
+        openLightbox(items, Number(lbEntry.dataset.lightboxIdx) || 0);
+      }
+      return;
+    }
+
+    const lbGallery = e.target.closest('[data-lightbox-gallery]');
+    if (lbGallery) {
+      const items = state.galleryItems.map((it) => ({
+        url: it.url,
+        caption: it.caption || it.date || '',
+      }));
+      openLightbox(items, Number(lbGallery.dataset.lightboxGallery) || 0);
       return;
     }
 
@@ -1543,15 +1934,44 @@ function bindEvents() {
     }
   });
 
-  // Inline entry editor keyboard & auto-resize
+  // Inline entry editor input, paste, keyboard & file upload
   document.addEventListener('input', (e) => {
     if (e.target?.id === 'entryEditInput') {
+      if (state.editDraft) state.editDraft.text = e.target.value;
       e.target.style.height = 'auto';
       e.target.style.height = `${Math.min(Math.max(e.target.scrollHeight, 76), 360)}px`;
+      return;
+    }
+    const editTodo = e.target.closest?.('[data-edit-todo-id]');
+    if (editTodo && state.editDraft) {
+      const item = state.editDraft.todos.find((t) => t.id === editTodo.dataset.editTodoId);
+      if (item) item.text = editTodo.value;
+    }
+  });
+
+  document.addEventListener('paste', (e) => {
+    if (e.target?.id !== 'entryEditInput' || !state.editDraft) return;
+    const items = e.clipboardData?.items || [];
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        e.preventDefault();
+        addEditImageFile(item.getAsFile());
+      }
     }
   });
 
   document.addEventListener('keydown', (e) => {
+    if (!$('lockScreen').classList.contains('hidden')) {
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        handleLockPinKey(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleLockPinKey('back');
+      }
+      return;
+    }
+
     if (e.target?.id === 'entryEditInput') {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -1562,11 +1982,51 @@ function bindEvents() {
         e.preventDefault();
         if (state.editingEntryId) saveEditEntry(state.editingEntryId);
       }
+      return;
+    }
+
+    const editTodo = e.target?.closest?.('[data-edit-todo-id]');
+    if (editTodo && state.editDraft) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelEditEntry();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        if (state.editingEntryId) saveEditEntry(state.editingEntryId);
+        return;
+      }
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        addEditTodoItem();
+        return;
+      }
+      if (e.key === 'Backspace' && editTodo.value === '') {
+        e.preventDefault();
+        const id = editTodo.dataset.editTodoId;
+        const idx = state.editDraft.todos.findIndex((t) => t.id === id);
+        state.editDraft.todos = state.editDraft.todos.filter((t) => t.id !== id);
+        const prev = state.editDraft.todos[idx - 1] || state.editDraft.todos[0];
+        renderStream();
+        if (prev) {
+          document.querySelector(`[data-edit-todo-id="${prev.id}"]`)?.focus();
+        } else {
+          $('entryEditInput')?.focus();
+        }
+      }
     }
   });
 
-  // Todo toggle & quick add
+  // Todo toggle & inline edit image picker
   document.addEventListener('change', async (e) => {
+    if (e.target?.id === 'editImageFileInput') {
+      for (const file of e.target.files || []) {
+        await addEditImageFile(file);
+      }
+      e.target.value = '';
+      return;
+    }
     const cb = e.target.closest('[data-toggle-todo]');
     if (!cb) return;
     const target = state.todos.find((t) => t.id === cb.dataset.toggleTodo);
@@ -1598,6 +2058,14 @@ function bindEvents() {
     renderTodoBadge();
   });
 
+  // Theme toggle & system color scheme listener
+  $('themeToggleBtn').addEventListener('click', toggleTheme);
+  window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => {
+    if (!state.settings.theme || state.settings.theme === 'auto') {
+      applyTheme('auto');
+    }
+  });
+
   // Chat Drawer
   $('openChatBtn').addEventListener('click', () => toggleChat(true));
   $('closeChatBtn').addEventListener('click', () => toggleChat(false));
@@ -1622,18 +2090,25 @@ function bindEvents() {
     }
   });
 
-  // Quiet Footer: Backup / Restore / Export Illustrated HTML
-  $('exportHtmlBtn').addEventListener('click', () => {
+  // Quiet Footer: Backup / Restore / Export Illustrated HTML / Privacy Lock
+  $('backupReminder').addEventListener('click', () => $('exportJsonBtn').click());
+
+  $('exportHtmlBtn').addEventListener('click', async () => {
     const html = buildHtmlExport(state);
     downloadTextFile(`DearDiary-${todayStr()}.html`, html, 'text/html; charset=utf-8');
+    state.settings.lastBackupAt = new Date().toISOString();
+    await persist();
+    renderBackupReminder();
     showToast('已导出图文 HTML，双击即可离线阅读或打印 PDF');
   });
 
-  $('exportJsonBtn').addEventListener('click', () => {
+  $('exportJsonBtn').addEventListener('click', async () => {
+    const now = new Date().toISOString();
+    state.settings.lastBackupAt = now;
     const backup = JSON.stringify(
       {
         version: 1,
-        exportedAt: new Date().toISOString(),
+        exportedAt: now,
         settings: state.settings,
         entries: state.entries,
         diaries: state.diaries,
@@ -1644,6 +2119,8 @@ function bindEvents() {
       2
     );
     downloadTextFile(`DearDiary-backup-${todayStr()}.json`, backup, 'application/json; charset=utf-8');
+    await persist();
+    renderBackupReminder();
     showToast('已导出本地备份文件');
   });
 
@@ -1662,6 +2139,7 @@ function bindEvents() {
       state.todos = Array.isArray(parsed.todos) ? parsed.todos : [];
       state.chatHistory = Array.isArray(parsed.chatHistory) ? parsed.chatHistory : [];
       await persist();
+      applyTheme(state.settings.theme || 'auto');
       renderAll();
       showToast('本地备份已恢复');
     } catch (err) {
@@ -1669,15 +2147,89 @@ function bindEvents() {
     }
   });
 
-  // Lightbox
-  $('lightboxClose').addEventListener('click', () => $('lightbox').classList.add('hidden'));
-  $('lightbox').addEventListener('click', (e) => {
-    if (e.target === $('lightbox')) $('lightbox').classList.add('hidden');
+  // Privacy Lock Modal & Keypad
+  $('privacyLockBtn').addEventListener('click', openLockModal);
+  $('closeLockModalBtn').addEventListener('click', closeLockModal);
+  $('lockModal').addEventListener('click', (e) => {
+    if (e.target === $('lockModal')) closeLockModal();
+  });
+  $('lockKeypad').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-pin]');
+    if (!btn) return;
+    handleLockPinKey(btn.dataset.pin);
+  });
+  $('saveLockBtn').addEventListener('click', async () => {
+    const p1 = $('lockPinInput1').value.trim();
+    const p2 = $('lockPinInput2').value.trim();
+    if (!/^\d{4}$/.test(p1)) {
+      $('lockModalError').textContent = '请输入 4 位数字密码';
+      return;
+    }
+    if (p1 !== p2) {
+      $('lockModalError').textContent = '两次输入的密码不一致';
+      return;
+    }
+    state.settings.lockHash = await hashPin(p1);
+    await persist();
+    updatePrivacyLockButton();
+    closeLockModal();
+    showToast('已开启本地隐私锁');
+  });
+  $('disableLockBtn').addEventListener('click', async () => {
+    const p1 = $('lockPinInput1').value.trim();
+    if (!/^\d{4}$/.test(p1)) {
+      $('lockModalError').textContent = '请输入当前 4 位数字密码';
+      return;
+    }
+    const hashed = await hashPin(p1);
+    if (hashed !== state.settings.lockHash) {
+      $('lockModalError').textContent = '当前密码不对';
+      return;
+    }
+    state.settings.lockHash = null;
+    await persist();
+    updatePrivacyLockButton();
+    closeLockModal();
+    showToast('已关闭本地隐私锁');
+  });
+  $('lockNowBtn').addEventListener('click', () => {
+    closeLockModal();
+    showLockScreen();
   });
 
+  // Lightbox
+  $('lightboxClose').addEventListener('click', closeLightbox);
+  $('lightboxPrev').addEventListener('click', (e) => {
+    e.stopPropagation();
+    stepLightbox(-1);
+  });
+  $('lightboxNext').addEventListener('click', (e) => {
+    e.stopPropagation();
+    stepLightbox(1);
+  });
+  $('lightbox').addEventListener('click', (e) => {
+    if (e.target === $('lightbox')) closeLightbox();
+  });
+  $('lightbox').addEventListener('touchstart', (e) => {
+    if (e.touches.length === 1) state.lightbox.touchStartX = e.touches[0].clientX;
+  }, { passive: true });
+  $('lightbox').addEventListener('touchend', (e) => {
+    if (e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - state.lightbox.touchStartX;
+    if (Math.abs(dx) > 40) {
+      stepLightbox(dx < 0 ? 1 : -1);
+    }
+  }, { passive: true });
+
   document.addEventListener('keydown', (e) => {
+    if (!$('lightbox').classList.contains('hidden')) {
+      if (e.key === 'Escape') closeLightbox();
+      else if (e.key === 'ArrowLeft') stepLightbox(-1);
+      else if (e.key === 'ArrowRight') stepLightbox(1);
+      return;
+    }
     if (e.key === 'Escape') {
-      $('lightbox').classList.add('hidden');
+      closeLockModal();
       toggleChat(false);
     }
   });

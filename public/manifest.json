@@ -1,0 +1,17 @@
+{
+  "name": "DearDiary · 安静的私人记录本",
+  "short_name": "DearDiary",
+  "description": "像给自己发微信一样的私人树洞与日记本，数据仅保存在本地。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5f6f9",
+  "theme_color": "#f5f6f9",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
