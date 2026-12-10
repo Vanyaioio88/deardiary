@@ -476,7 +476,7 @@ function renderEntryCard(entry) {
   let imagesHtml = '';
   if (entry.images && entry.images.length > 0) {
     const singleClass = entry.images.length === 1 ? ' single' : '';
-    const caption = escapeHtml(entry.aiMeta?.imageCaption || entry.text || '');
+    const caption = escapeHtml(entry.text || '');
     imagesHtml = `
       <div class="entry-images${singleClass}">
         ${entry.images
@@ -866,7 +866,7 @@ function renderGallery() {
         url: img.url,
         name: img.name,
         date: formatDayLabel(e.createdAt),
-        caption: e.aiMeta?.imageCaption || e.text || '',
+        caption: e.text || '',
       });
     }
   }
