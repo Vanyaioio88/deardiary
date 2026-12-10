@@ -16,6 +16,7 @@ const state = {
   aiServer: { enabled: false, dailyChatLimit: 30, dailyOrganizeLimit: 60 },
   activeView: 'stream',
   activeDiaryId: null,
+  editingEntryId: null,
   searchQuery: '',
   aiMatchedEntryIds: null,
   aiMatchedDiaryIds: null,
@@ -23,6 +24,8 @@ const state = {
   pendingChecklist: [],
   diaryAutosaveTimer: null,
   diaryDirty: false,
+  diaryIsNew: false,
+  diaryInitialSnapshot: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -97,6 +100,21 @@ function formatDayLabel(iso) {
 
 function formatTime(iso) {
   return new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatEditedTime(iso) {
+  const d = new Date(iso);
+  const now = new Date();
+  const time = formatTime(iso);
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) return time;
+  if (d.getFullYear() === now.getFullYear()) {
+    return `${d.getMonth() + 1}月${d.getDate()}日 ${time}`;
+  }
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${time}`;
 }
 
 function countChars(text = '') {
@@ -329,40 +347,49 @@ function getFilteredEntries() {
       .sort((a, b) => order.get(a.id) - order.get(b.id));
   }
   const q = state.searchQuery.trim().toLowerCase();
-  if (!q) return state.entries;
-  return state.entries.filter((e) => {
-    const linked = state.todos.filter((t) => t.sourceEntryId === e.id).map((t) => t.text).join(' ');
-    const haystack = [
-      e.text || '',
-      linked,
-      e.aiMeta?.summary || '',
-      e.aiMeta?.mood || '',
-      e.aiMeta?.imageCaption || '',
-      ...(e.aiMeta?.tags || []),
-      ...(e.links || []).map((l) => `${l.title} ${l.description} ${l.url}`),
-    ]
-      .join(' ')
-      .toLowerCase();
-    return haystack.includes(q);
-  });
+  const list = q
+    ? state.entries.filter((e) => {
+        const linked = state.todos
+          .filter((t) => t.sourceEntryId === e.id)
+          .map((t) => t.text)
+          .join(' ');
+        const haystack = [
+          e.text || '',
+          linked,
+          e.aiMeta?.summary || '',
+          e.aiMeta?.mood || '',
+          e.aiMeta?.imageCaption || '',
+          ...(e.aiMeta?.tags || []),
+          ...(e.links || []).map((l) => `${l.title} ${l.description} ${l.url}`),
+        ]
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(q);
+      })
+    : state.entries;
+  return [...list].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 }
 
 function getFilteredDiaries() {
   const q = state.searchQuery.trim().toLowerCase();
-  if (!q) return state.diaries;
-  return state.diaries.filter((d) => {
-    const haystack = [
-      d.title || '',
-      d.text || '',
-      d.date || '',
-      d.aiMeta?.summary || '',
-      d.aiMeta?.mood || '',
-      ...(d.aiMeta?.tags || []),
-    ]
-      .join(' ')
-      .toLowerCase();
-    return haystack.includes(q);
-  });
+  const list = q
+    ? state.diaries.filter((d) => {
+        const haystack = [
+          d.title || '',
+          d.text || '',
+          d.date || '',
+          d.aiMeta?.summary || '',
+          d.aiMeta?.mood || '',
+          ...(d.aiMeta?.tags || []),
+        ]
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(q);
+      })
+    : state.diaries;
+  return [...list].sort(
+    (a, b) => new Date(b.createdAt || b.date || 0) - new Date(a.createdAt || a.date || 0)
+  );
 }
 
 function renderStream() {
@@ -409,7 +436,23 @@ function renderStream() {
 }
 
 function renderEntryCard(entry) {
-  const textHtml = entry.text ? `<div class="entry-text">${linkifyText(entry.text)}</div>` : '';
+  const isEditing = state.editingEntryId === entry.id;
+  const textHtml = isEditing
+    ? `
+      <div class="entry-edit-box">
+        <textarea class="entry-edit-textarea" id="entryEditInput" rows="3" placeholder="写点什么...">${escapeHtml(entry.text || '')}</textarea>
+        <div class="entry-edit-actions">
+          <span class="entry-edit-hint">⌘ + Enter 保存 · Esc 取消</span>
+          <div class="entry-edit-btns">
+            <button type="button" class="entry-action-btn" data-cancel-edit>取消</button>
+            <button type="button" class="btn-primary btn-xs" data-save-edit="${entry.id}">保存</button>
+          </div>
+        </div>
+      </div>
+    `
+    : entry.text
+      ? `<div class="entry-text">${linkifyText(entry.text)}</div>`
+      : '';
 
   const linkedTodos = state.todos.filter((t) => t.sourceEntryId === entry.id);
   let checklistHtml = '';
@@ -469,6 +512,9 @@ function renderEntryCard(entry) {
   }
 
   const metaParts = [`<span>${formatTime(entry.createdAt)}</span>`];
+  if (entry.editedAt) {
+    metaParts.push(`<span class="edited-hint">已编辑 · ${escapeHtml(formatEditedTime(entry.editedAt))}</span>`);
+  }
   if (linkedTodos.length > 0) {
     const doneCount = linkedTodos.filter((t) => t.done).length;
     metaParts.push(`<span class="quiet-pill">${doneCount}/${linkedTodos.length} 已完成</span>`);
@@ -490,21 +536,87 @@ function renderEntryCard(entry) {
       : '';
 
   return `
-    <article class="entry-card" data-entry-id="${entry.id}">
+    <article class="entry-card${isEditing ? ' editing selected' : ''}" data-entry-id="${entry.id}">
       ${textHtml}
       ${checklistHtml}
       ${imagesHtml}
       ${linksHtml}
       <div class="entry-footer">
         <div class="entry-meta-left">${metaParts.join('')}</div>
-        <div class="entry-actions">
+        ${
+          isEditing
+            ? ''
+            : `<div class="entry-actions">
+          <button class="entry-action-btn" data-edit-entry="${entry.id}">编辑</button>
           <button class="entry-action-btn" data-promote-entry="${entry.id}" title="把这条图文带进日记本继续编辑">转为日记</button>
           ${reorgBtn}
           <button class="entry-action-btn" data-delete-entry="${entry.id}">删除</button>
-        </div>
+        </div>`
+        }
       </div>
     </article>
   `;
+}
+
+function startEditEntry(id) {
+  state.editingEntryId = id;
+  renderStream();
+  const ta = $('entryEditInput');
+  if (ta) {
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.min(Math.max(ta.scrollHeight, 76), 360)}px`;
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  }
+}
+
+function cancelEditEntry() {
+  if (!state.editingEntryId) return;
+  state.editingEntryId = null;
+  renderStream();
+}
+
+async function saveEditEntry(id) {
+  const entry = state.entries.find((e) => e.id === id);
+  const ta = $('entryEditInput');
+  if (!entry || !ta) return;
+
+  const newText = ta.value.trim();
+  const hasImages = (entry.images || []).length > 0;
+  const hasTodos = state.todos.some((t) => t.sourceEntryId === id);
+  if (!newText && !hasImages && !hasTodos) {
+    showToast('内容不能为空，如需移除请点删除');
+    return;
+  }
+
+  const changed = newText !== (entry.text || '');
+  state.editingEntryId = null;
+
+  if (!changed) {
+    renderStream();
+    return;
+  }
+
+  entry.text = newText;
+  entry.editedAt = new Date().toISOString();
+
+  const existingLinks = new Map((entry.links || []).map((l) => [l.url, l]));
+  const urls = extractUrls(newText);
+  entry.links = urls.map((u) => {
+    if (existingLinks.has(u)) return existingLinks.get(u);
+    let host = u;
+    try {
+      host = new URL(u).hostname.replace(/^www\./, '');
+    } catch {}
+    return { url: u, title: host, description: '', siteName: host };
+  });
+
+  await persist();
+  renderAll();
+  const card = document.querySelector(`.entry-card[data-entry-id="${id}"]`);
+  if (card) card.classList.add('selected');
+  showToast('已更新');
+  silentlyOrganizeEntry(entry.id);
 }
 
 // --- Long-form Diaries ---
@@ -544,6 +656,9 @@ function renderDiaries() {
           pills.push(`<span class="quiet-pill">#${escapeHtml(t)}</span>`);
         }
       }
+      const editedHtml = d.editedAt
+        ? `<span class="edited-hint">已编辑 · ${escapeHtml(formatEditedTime(d.editedAt))}</span>`
+        : '';
       return `
         <article class="diary-card" data-open-diary="${d.id}">
           <div class="diary-card-top">
@@ -553,6 +668,7 @@ function renderDiaries() {
           <div class="diary-card-excerpt">${escapeHtml(excerpt)}</div>
           <div class="diary-card-footer">
             <span>${chars} 字</span>
+            ${editedHtml}
             ${pills.join('')}
           </div>
         </article>
@@ -565,6 +681,9 @@ function renderEditorQuietMeta(diary) {
   const el = $('diaryQuietMeta');
   if (!el) return;
   const parts = [];
+  if (diary.editedAt) {
+    parts.push(`<span class="editor-edited-hint">已编辑 · ${escapeHtml(formatEditedTime(diary.editedAt))}</span>`);
+  }
   if (diary.aiStatus === 'processing') {
     parts.push(`<span class="quiet-dot">整理中</span>`);
   } else if (diary.aiMeta) {
@@ -588,19 +707,26 @@ async function createNewDiary() {
     date: todayStr(),
     createdAt: now,
     updatedAt: now,
+    editedAt: null,
     aiStatus: 'idle',
     aiMeta: null,
   };
   state.diaries.unshift(diary);
   await persist();
-  openDiaryEditor(diary.id);
+  openDiaryEditor(diary.id, { isNew: true });
 }
 
-function openDiaryEditor(id) {
+function openDiaryEditor(id, { isNew = false } = {}) {
   const diary = state.diaries.find((d) => d.id === id);
   if (!diary) return;
   state.activeDiaryId = id;
   state.diaryDirty = false;
+  state.diaryIsNew = isNew;
+  state.diaryInitialSnapshot = {
+    title: diary.title || '',
+    date: diary.date || todayStr(),
+    html: diary.html || '',
+  };
   clearTimeout(state.diaryAutosaveTimer);
 
   $('diaryDateInput').value = diary.date || todayStr();
@@ -627,15 +753,30 @@ async function saveActiveDiary({ organize = false, silent = true } = {}) {
   const diary = state.diaries.find((d) => d.id === state.activeDiaryId);
   if (!diary) return;
 
-  diary.title = $('diaryTitleInput').value.trim().slice(0, 120);
-  diary.date = $('diaryDateInput').value || todayStr();
-  diary.html = $('diaryContentEditor').innerHTML;
-  diary.text = ($('diaryContentEditor').innerText || '').trim();
-  diary.updatedAt = new Date().toISOString();
+  const nextTitle = $('diaryTitleInput').value.trim().slice(0, 120);
+  const nextDate = $('diaryDateInput').value || todayStr();
+  const nextHtml = $('diaryContentEditor').innerHTML;
+  const nextText = ($('diaryContentEditor').innerText || '').trim();
+
+  const snap = state.diaryInitialSnapshot;
+  const changed =
+    !snap || nextTitle !== snap.title || nextDate !== snap.date || nextHtml !== snap.html;
+
+  diary.title = nextTitle;
+  diary.date = nextDate;
+  diary.html = nextHtml;
+  diary.text = nextText;
+  const now = new Date().toISOString();
+  diary.updatedAt = now;
+  if (!state.diaryIsNew && changed) {
+    diary.editedAt = now;
+    state.diaryInitialSnapshot = { title: nextTitle, date: nextDate, html: nextHtml };
+  }
 
   await persist();
   state.diaryDirty = false;
   $('diarySaveStatus').textContent = '已保存';
+  renderEditorQuietMeta(diary);
   if (!silent) showToast('日记已保存到本地');
   if (organize) silentlyOrganizeDiary(diary.id);
 }
@@ -1292,6 +1433,23 @@ function bindEvents() {
       return;
     }
 
+    const editEntry = e.target.closest('[data-edit-entry]');
+    if (editEntry) {
+      startEditEntry(editEntry.dataset.editEntry);
+      return;
+    }
+
+    const saveEdit = e.target.closest('[data-save-edit]');
+    if (saveEdit) {
+      await saveEditEntry(saveEdit.dataset.saveEdit);
+      return;
+    }
+
+    if (e.target.closest('[data-cancel-edit]')) {
+      cancelEditEntry();
+      return;
+    }
+
     const promoteEntry = e.target.closest('[data-promote-entry]');
     if (promoteEntry) {
       const entry = state.entries.find((x) => x.id === promoteEntry.dataset.promoteEntry);
@@ -1315,13 +1473,14 @@ function bindEvents() {
         text: entry.text || '',
         createdAt: now,
         updatedAt: now,
+        editedAt: null,
         aiStatus: 'idle',
         aiMeta: null,
       };
       state.diaries.unshift(diary);
       await persist();
       await switchView('diaries');
-      openDiaryEditor(diary.id);
+      openDiaryEditor(diary.id, { isNew: true });
       showToast('已转为日记，可以继续编辑');
       return;
     }
@@ -1329,6 +1488,7 @@ function bindEvents() {
     const delEntry = e.target.closest('[data-delete-entry]');
     if (delEntry) {
       const id = delEntry.dataset.deleteEntry;
+      if (state.editingEntryId === id) state.editingEntryId = null;
       state.entries = state.entries.filter((x) => x.id !== id);
       state.todos = state.todos.filter((t) => t.sourceEntryId !== id);
       await persist();
@@ -1367,14 +1527,41 @@ function bindEvents() {
       return;
     }
 
-    // Tap to select/deselect an entry card (reveals quiet tags & actions on mobile)
+    // Click/tap to select/deselect an entry card (reveals edited time, tags & actions)
     const entryCard = e.target.closest('.entry-card');
-    if (entryCard && !e.target.closest('a, button, input, label')) {
+    if (entryCard && !e.target.closest('a, button, input, label, textarea')) {
+      if (entryCard.classList.contains('editing')) return;
       const wasSelected = entryCard.classList.contains('selected');
-      document.querySelectorAll('.entry-card.selected').forEach((el) => el.classList.remove('selected'));
+      document.querySelectorAll('.entry-card.selected').forEach((el) => {
+        if (!el.classList.contains('editing')) el.classList.remove('selected');
+      });
       if (!wasSelected) entryCard.classList.add('selected');
     } else if (!entryCard) {
-      document.querySelectorAll('.entry-card.selected').forEach((el) => el.classList.remove('selected'));
+      document.querySelectorAll('.entry-card.selected').forEach((el) => {
+        if (!el.classList.contains('editing')) el.classList.remove('selected');
+      });
+    }
+  });
+
+  // Inline entry editor keyboard & auto-resize
+  document.addEventListener('input', (e) => {
+    if (e.target?.id === 'entryEditInput') {
+      e.target.style.height = 'auto';
+      e.target.style.height = `${Math.min(Math.max(e.target.scrollHeight, 76), 360)}px`;
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.target?.id === 'entryEditInput') {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelEditEntry();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        if (state.editingEntryId) saveEditEntry(state.editingEntryId);
+      }
     }
   });
 
