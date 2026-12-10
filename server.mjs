@@ -100,6 +100,38 @@ async function handleApi(req, res, pathname) {
     });
   }
 
+  if (req.method === 'GET' && pathname === '/api/sync/status') {
+    return sendJson(res, 200, { enabled: true });
+  }
+
+  if (pathname.startsWith('/api/sync/')) {
+    const vaultId = pathname.slice('/api/sync/'.length);
+    if (!/^[a-f0-9]{64}$/.test(vaultId)) {
+      return sendJson(res, 400, { error: '无效的同步标识' });
+    }
+    const syncDir = path.join(__dirname, 'data', 'sync');
+    const filePath = path.join(syncDir, `${vaultId}.json`);
+    if (req.method === 'GET') {
+      try {
+        const raw = await fsp.readFile(filePath, 'utf-8');
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(raw);
+      } catch {
+        return sendJson(res, 404, { exists: false });
+      }
+    }
+    if (req.method === 'PUT') {
+      const body = await readJsonBody(req, 50 * 1024 * 1024);
+      if (body.v !== 1 || !body.iv || !body.data) {
+        return sendJson(res, 400, { error: '加密信封格式不完整' });
+      }
+      await fsp.mkdir(syncDir, { recursive: true });
+      await fsp.writeFile(filePath, JSON.stringify(body), 'utf-8');
+      return sendJson(res, 200, { ok: true, updatedAt: body.updatedAt || new Date().toISOString() });
+    }
+    return sendJson(res, 405, { error: '不支持的请求方式' });
+  }
+
   if (req.method === 'POST' && pathname === '/api/ai/organize') {
     const body = await readJsonBody(req);
     const result = await handleOrganize(req, body);

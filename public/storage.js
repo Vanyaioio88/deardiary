@@ -11,11 +11,14 @@ export const DEFAULT_LOCAL_STATE = {
     theme: 'auto',
     lastBackupAt: null,
     lockHash: null,
+    syncPassphrase: '',
+    lastSyncAt: null,
   },
   entries: [],
   diaries: [],
   todos: [],
   chatHistory: [],
+  deletedIds: {},
 };
 
 function openDb() {
@@ -63,6 +66,7 @@ export async function loadLocalData() {
     diaries: Array.isArray(saved.diaries) ? saved.diaries : [],
     todos: Array.isArray(saved.todos) ? saved.todos : [],
     chatHistory: Array.isArray(saved.chatHistory) ? saved.chatHistory : [],
+    deletedIds: saved.deletedIds && typeof saved.deletedIds === 'object' ? saved.deletedIds : {},
   };
 }
 
@@ -73,6 +77,7 @@ export async function saveLocalData(data) {
     diaries: data.diaries,
     todos: data.todos,
     chatHistory: data.chatHistory,
+    deletedIds: data.deletedIds || {},
   });
 }
 

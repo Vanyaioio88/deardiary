@@ -6,6 +6,12 @@ import {
   downloadTextFile,
   buildHtmlExport,
 } from './storage.js';
+import {
+  deriveSyncCredentials,
+  encryptPayload,
+  decryptPayload,
+  mergeSyncData,
+} from './sync.js';
 
 const state = {
   settings: {
@@ -14,12 +20,19 @@ const state = {
     theme: 'auto',
     lastBackupAt: null,
     lockHash: null,
+    syncPassphrase: '',
+    lastSyncAt: null,
   },
   entries: [],
   diaries: [],
   todos: [],
   chatHistory: [],
+  deletedIds: {},
   aiServer: { enabled: false, dailyChatLimit: 30, dailyOrganizeLimit: 60 },
+  syncServer: { enabled: false },
+  syncing: false,
+  syncTimer: null,
+  lastPullTs: 0,
   activeView: 'stream',
   activeDiaryId: null,
   editingEntryId: null,
@@ -63,14 +76,18 @@ async function api(path, options = {}) {
   return data;
 }
 
-async function persist() {
+async function persist({ skipSync = false } = {}) {
   await saveLocalData({
     settings: state.settings,
     entries: state.entries,
     diaries: state.diaries,
     todos: state.todos,
     chatHistory: state.chatHistory,
+    deletedIds: state.deletedIds,
   });
+  if (!skipSync && state.settings.syncPassphrase && state.syncServer.enabled) {
+    scheduleCloudSync();
+  }
 }
 
 function escapeHtml(str = '') {
@@ -347,7 +364,157 @@ function closeLightbox() {
   state.lightbox.items = [];
 }
 
-// --- Startup: Load from browser IndexedDB + check stateless AI proxy status ---
+// --- Encrypted Cloud Sync (Cloudflare R2) ---
+function updateCloudSyncButton() {
+  const btn = $('cloudSyncBtn');
+  if (!btn) return;
+  if (state.syncing) {
+    btn.textContent = '云同步 · 同步中';
+  } else if (state.settings.syncPassphrase) {
+    btn.textContent = '云同步 · 已连';
+  } else {
+    btn.textContent = '云同步';
+  }
+}
+
+function renderSyncModalState() {
+  const connected = Boolean(state.settings.syncPassphrase);
+  $('syncModalError').textContent = '';
+  if (!state.syncServer.enabled) {
+    $('syncModalError').textContent = '服务端尚未绑定 R2 存储桶（deardiary-sync），请先在 Cloudflare 创建并部署。';
+  }
+  $('syncConnectedInfo').classList.toggle('hidden', !connected);
+  $('syncSetupFields').classList.toggle('hidden', connected);
+  $('syncNowBtn').classList.toggle('hidden', !connected);
+  $('disconnectSyncBtn').classList.toggle('hidden', !connected);
+  $('enableSyncBtn').classList.toggle('hidden', connected);
+  if (connected) {
+    $('syncStatusText').textContent = state.syncing ? '正在加密同步...' : '已开启加密云同步';
+    $('syncLastTime').textContent = state.settings.lastSyncAt
+      ? `上次同步：${formatEditedTime(state.settings.lastSyncAt)}`
+      : '尚未完成首次同步';
+  }
+}
+
+function openSyncModal() {
+  $('syncPassphraseInput').value = '';
+  $('syncPassphraseInput').type = 'password';
+  $('toggleSyncPassBtn').textContent = '显示';
+  renderSyncModalState();
+  $('syncModal').classList.remove('hidden');
+  if (!state.settings.syncPassphrase) {
+    setTimeout(() => $('syncPassphraseInput').focus(), 60);
+  }
+}
+
+function closeSyncModal() {
+  $('syncModal').classList.add('hidden');
+}
+
+function scheduleCloudSync() {
+  clearTimeout(state.syncTimer);
+  state.syncTimer = setTimeout(() => {
+    syncWithCloud({ silent: true });
+  }, 2400);
+}
+
+async function syncWithCloud({ silent = true, passphraseOverride = null } = {}) {
+  const passphrase = (passphraseOverride ?? state.settings.syncPassphrase ?? '').trim();
+  if (!passphrase || state.syncing) return false;
+  if (!state.syncServer.enabled) {
+    if (!silent) showToast('服务端尚未绑定 R2 存储桶');
+    return false;
+  }
+
+  state.syncing = true;
+  updateCloudSyncButton();
+  renderSyncModalState();
+
+  try {
+    const { vaultId, authToken, aesKey } = await deriveSyncCredentials(passphrase);
+    let remoteData = null;
+
+    const getRes = await fetch(`/api/sync/${vaultId}`, {
+      method: 'GET',
+      headers: { 'X-Sync-Auth': authToken },
+    });
+    if (getRes.ok) {
+      const envelope = await getRes.json();
+      remoteData = await decryptPayload(envelope, aesKey);
+    } else if (getRes.status !== 404) {
+      const errBody = await getRes.json().catch(() => ({}));
+      throw new Error(errBody.error || '拉取云端数据失败');
+    }
+
+    const merged = mergeSyncData(
+      {
+        entries: state.entries,
+        diaries: state.diaries,
+        todos: state.todos,
+        chatHistory: state.chatHistory,
+        deletedIds: state.deletedIds,
+        settings: state.settings,
+      },
+      remoteData
+    );
+
+    state.entries = merged.entries;
+    state.diaries = merged.diaries;
+    state.todos = merged.todos;
+    state.chatHistory = merged.chatHistory;
+    state.deletedIds = merged.deletedIds;
+    state.settings = {
+      ...merged.settings,
+      syncPassphrase: passphrase,
+    };
+
+    const uploadSnapshot = {
+      version: 1,
+      entries: state.entries,
+      diaries: state.diaries,
+      todos: state.todos,
+      chatHistory: state.chatHistory,
+      deletedIds: state.deletedIds,
+      settings: {
+        silentOrganize: state.settings.silentOrganize,
+        companionName: state.settings.companionName,
+      },
+    };
+
+    const encrypted = await encryptPayload(uploadSnapshot, aesKey);
+    const putRes = await fetch(`/api/sync/${vaultId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Sync-Auth': authToken,
+      },
+      body: JSON.stringify(encrypted),
+    });
+    if (!putRes.ok) {
+      const errBody = await putRes.json().catch(() => ({}));
+      throw new Error(errBody.error || '上传云端数据失败');
+    }
+
+    state.settings.lastSyncAt = new Date().toISOString();
+    state.lastPullTs = Date.now();
+    await persist({ skipSync: true });
+    renderAll();
+    if (!silent) showToast('云同步已完成');
+    return true;
+  } catch (err) {
+    if (!silent) {
+      $('syncModalError').textContent = err.message || '同步失败';
+      showToast(err.message || '同步失败', 3200);
+    }
+    return false;
+  } finally {
+    state.syncing = false;
+    updateCloudSyncButton();
+    renderSyncModalState();
+  }
+}
+
+// --- Startup: Load from browser IndexedDB + check stateless AI & Sync status ---
 async function bootstrap() {
   const local = await loadLocalData();
   state.settings = local.settings;
@@ -355,19 +522,26 @@ async function bootstrap() {
   state.diaries = local.diaries;
   state.todos = local.todos;
   state.chatHistory = local.chatHistory;
+  state.deletedIds = local.deletedIds || {};
   applyTheme(state.settings.theme || 'auto');
   updatePrivacyLockButton();
+  updateCloudSyncButton();
   if (state.settings.lockHash) {
     showLockScreen();
   }
   renderAll();
 
-  try {
-    state.aiServer = await api('/api/ai/status');
-  } catch {
-    state.aiServer = { enabled: false, dailyChatLimit: 30, dailyOrganizeLimit: 60 };
-  }
+  const [aiStatus, syncStatus] = await Promise.all([
+    api('/api/ai/status').catch(() => ({ enabled: false, dailyChatLimit: 30, dailyOrganizeLimit: 60 })),
+    api('/api/sync/status').catch(() => ({ enabled: false })),
+  ]);
+  state.aiServer = aiStatus;
+  state.syncServer = syncStatus;
   renderAll();
+
+  if (state.settings.syncPassphrase && state.syncServer.enabled) {
+    syncWithCloud({ silent: true });
+  }
 }
 
 // --- Quiet Background AI Organization (Stateless Proxy) ---
@@ -1708,6 +1882,7 @@ function bindEvents() {
   $('deleteDiaryBtn').addEventListener('click', async () => {
     if (!state.activeDiaryId) return;
     const id = state.activeDiaryId;
+    state.deletedIds[id] = new Date().toISOString();
     state.diaries = state.diaries.filter((d) => d.id !== id);
     state.activeDiaryId = null;
     await persist();
@@ -1864,9 +2039,14 @@ function bindEvents() {
     const delEntry = e.target.closest('[data-delete-entry]');
     if (delEntry) {
       const id = delEntry.dataset.deleteEntry;
+      const now = new Date().toISOString();
       if (state.editingEntryId === id) {
         state.editingEntryId = null;
         state.editDraft = null;
+      }
+      state.deletedIds[id] = now;
+      for (const t of state.todos) {
+        if (t.sourceEntryId === id) state.deletedIds[t.id] = now;
       }
       state.entries = state.entries.filter((x) => x.id !== id);
       state.todos = state.todos.filter((t) => t.sourceEntryId !== id);
@@ -1884,6 +2064,7 @@ function bindEvents() {
     const delTodo = e.target.closest('[data-delete-todo]');
     if (delTodo) {
       const id = delTodo.dataset.deleteTodo;
+      state.deletedIds[id] = new Date().toISOString();
       state.todos = state.todos.filter((t) => t.id !== id);
       await persist();
       renderStream();
@@ -2032,6 +2213,7 @@ function bindEvents() {
     const target = state.todos.find((t) => t.id === cb.dataset.toggleTodo);
     if (!target) return;
     target.done = cb.checked;
+    target.updatedAt = new Date().toISOString();
     await persist();
     renderStream();
     renderTodos();
@@ -2197,6 +2379,50 @@ function bindEvents() {
     showLockScreen();
   });
 
+  // Encrypted Cloud Sync Modal & Visibility Auto-Sync
+  $('cloudSyncBtn').addEventListener('click', openSyncModal);
+  $('closeSyncModalBtn').addEventListener('click', closeSyncModal);
+  $('syncModal').addEventListener('click', (e) => {
+    if (e.target === $('syncModal')) closeSyncModal();
+  });
+  $('toggleSyncPassBtn').addEventListener('click', () => {
+    const inp = $('syncPassphraseInput');
+    const isPwd = inp.type === 'password';
+    inp.type = isPwd ? 'text' : 'password';
+    $('toggleSyncPassBtn').textContent = isPwd ? '隐藏' : '显示';
+  });
+  $('enableSyncBtn').addEventListener('click', async () => {
+    const pass = $('syncPassphraseInput').value.trim();
+    if (pass.length < 6) {
+      $('syncModalError').textContent = '同步口令至少需要 6 个字符';
+      return;
+    }
+    $('syncModalError').textContent = '';
+    const ok = await syncWithCloud({ silent: false, passphraseOverride: pass });
+    if (ok) closeSyncModal();
+  });
+  $('syncNowBtn').addEventListener('click', async () => {
+    await syncWithCloud({ silent: false });
+  });
+  $('disconnectSyncBtn').addEventListener('click', async () => {
+    state.settings.syncPassphrase = '';
+    state.settings.lastSyncAt = null;
+    await persist({ skipSync: true });
+    updateCloudSyncButton();
+    closeSyncModal();
+    showToast('已退出云同步（本地与云端记录均已保留）');
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (
+      document.visibilityState === 'visible' &&
+      state.settings.syncPassphrase &&
+      state.syncServer.enabled &&
+      Date.now() - state.lastPullTs > 15000
+    ) {
+      syncWithCloud({ silent: true });
+    }
+  });
+
   // Lightbox
   $('lightboxClose').addEventListener('click', closeLightbox);
   $('lightboxPrev').addEventListener('click', (e) => {
@@ -2230,6 +2456,7 @@ function bindEvents() {
     }
     if (e.key === 'Escape') {
       closeLockModal();
+      closeSyncModal();
       toggleChat(false);
     }
   });
