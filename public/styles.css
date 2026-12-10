@@ -783,6 +783,8 @@ html, body {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .entry-card:hover .entry-actions,
@@ -853,6 +855,8 @@ html, body {
   cursor: pointer;
   padding: 2px 6px;
   border-radius: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .entry-action-btn:hover {
@@ -1676,12 +1680,21 @@ html, body {
     border-color: #ced9e8;
     border-left-color: var(--rose-deep);
   }
+  .entry-card.selected .entry-footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
   .entry-card.selected .quiet-pill {
     display: inline-flex;
   }
   .entry-card.selected .entry-actions {
     display: flex;
     opacity: 1;
+    justify-content: flex-end;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(24, 26, 32, 0.07);
   }
   .section-header-row {
     flex-wrap: wrap;
