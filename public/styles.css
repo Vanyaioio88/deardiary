@@ -2120,4 +2120,45 @@ html, body {
     max-height: 90dvh;
     overflow-y: auto;
   }
+  /* 隐私锁：移动端键盘铺满屏宽、按键加大；屏幕矮时按高度收缩，保证不溢出 */
+  .lock-screen {
+    padding: 16px;
+  }
+  .lock-card {
+    width: min(420px, 100%);
+    gap: 18px;
+  }
+  .lock-prompt {
+    font-size: 15px;
+  }
+  .pin-dots {
+    gap: 16px;
+    margin: 4px 0 2px;
+  }
+  .pin-dots span {
+    width: 14px;
+    height: 14px;
+  }
+  .pin-keypad {
+    /* 按键边长：屏宽留足留白后取整块键盘居中，最大 88px，不无限撑满 */
+    --pin-key: min(calc((100vw - 96px) / 3), 88px);
+    width: 100%;
+    grid-template-columns: repeat(3, var(--pin-key));
+    justify-content: center;
+    gap: 16px 24px;
+  }
+  .pin-key {
+    width: var(--pin-key);
+    height: var(--pin-key);
+    font-size: 26px;
+  }
+  .pin-key-ghost {
+    font-size: 17px;
+  }
+  @supports (height: 100dvh) {
+    /* 键盘上下的内容约占 260px，按剩余高度限制按键边长 */
+    .pin-keypad {
+      --pin-key: min(calc((100vw - 96px) / 3), 88px, calc((100dvh - 260px) / 4));
+    }
+  }
 }
