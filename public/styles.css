@@ -1505,6 +1505,126 @@ html, body {
   background: var(--surface);
 }
 
+/* Agent chat: tool steps, streaming caret, todo proposals */
+.chat-steps {
+  white-space: normal;
+}
+
+.chat-steps:not(:empty) {
+  margin-bottom: 6px;
+}
+
+.chat-step {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+
+.chat-step::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--rose-deep);
+  opacity: 0.5;
+  flex-shrink: 0;
+}
+
+.chat-bubble.pending .chat-step:last-child::before {
+  animation: chat-pulse 1.2s ease-in-out infinite;
+}
+
+.chat-bubble.pending .chat-text:empty::before {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 14px;
+  margin-bottom: -2px;
+  background: var(--ink-secondary);
+  animation: chat-blink 1s steps(2, start) infinite;
+}
+
+@keyframes chat-pulse {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 0.9; }
+}
+
+@keyframes chat-blink {
+  50% { opacity: 0; }
+}
+
+.chat-proposal {
+  white-space: normal;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--rose);
+  background: var(--rose-soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.chat-proposal.settled {
+  border-style: solid;
+  opacity: 0.7;
+}
+
+.chat-proposal-text {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.chat-proposal-reason {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.chat-proposal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.chat-proposal-actions button {
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  padding: 4px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  border: 1px solid var(--rose-deep);
+  background: var(--rose-deep);
+  color: #fff;
+}
+
+.chat-proposal-actions button.chat-proposal-dismiss {
+  background: transparent;
+  color: var(--ink-secondary);
+  border-color: var(--border-strong);
+}
+
+.chat-proposal-note {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.chat-trace {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--ink-muted);
+  text-decoration: none;
+}
+
+.chat-trace:hover {
+  color: var(--ink-secondary);
+}
+
 /* Modal */
 .modal-backdrop {
   position: fixed;
@@ -1800,6 +1920,12 @@ html, body {
   background: transparent;
   font-size: 14px;
   color: var(--ink-secondary);
+}
+
+.pin-key-back svg {
+  width: 26px;
+  height: 26px;
+  display: block;
 }
 
 /* Privacy Lock Modal */
@@ -2154,6 +2280,10 @@ html, body {
   }
   .pin-key-ghost {
     font-size: 17px;
+  }
+  .pin-key-back svg {
+    width: 32px;
+    height: 32px;
   }
   @supports (height: 100dvh) {
     /* 键盘上下的内容约占 260px，按剩余高度限制按键边长 */

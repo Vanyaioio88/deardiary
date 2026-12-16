@@ -12,6 +12,8 @@ import {
   decryptPayload,
   mergeSyncData,
 } from './sync.js';
+import { buildMemorySnapshot, localToday } from './memory-snapshot.js';
+import { streamNdjson } from './agent-stream.js';
 
 const state = {
   settings: {
@@ -49,6 +51,10 @@ const state = {
   galleryItems: [],
   lightbox: { items: [], index: 0, touchStartX: 0 },
   lockBuffer: '',
+  // The assistant turn currently streaming: { content, steps, proposals }. Kept out of chatHistory
+  // until it finishes, so a half-written reply is never persisted or synced.
+  chatDraft: null,
+  chatAbort: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -67,9 +73,10 @@ function showToast(msg, duration = 2600) {
 }
 
 async function api(path, options = {}) {
+  const { headers, ...rest } = options;
   const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
+    ...rest,
+    headers: { 'Content-Type': 'application/json', ...(headers || {}) },
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || '请求失败');
@@ -192,6 +199,10 @@ async function toggleTheme() {
 function renderBackupReminder() {
   const el = $('backupReminder');
   if (!el) return;
+  if (state.settings.syncPassphrase) {
+    el.classList.add('hidden');
+    return;
+  }
   const total = state.entries.length + state.diaries.length;
   if (total < 3) {
     el.classList.add('hidden');
@@ -514,6 +525,16 @@ async function syncWithCloud({ silent = true, passphraseOverride = null } = {}) 
   }
 }
 
+// Keep the footer honest about where AI conversations go: the model provider, and — when full
+// tracing is on — the Langfuse project used to debug and evaluate the agent.
+function updatePrivacyNote(tracing) {
+  const note = $('footerPrivacyNote');
+  if (!note) return;
+  note.textContent =
+    '日记与图片保存在当前浏览器本机，换设备或清缓存会丢失；使用 AI 功能时，所选内容会加密传输给大模型服务商（如 DeepSeek）用于生成回复' +
+    (tracing === 'full' ? '，并传输给观测平台 Langfuse，用于排查问题和改进 AI 质量' : '');
+}
+
 // --- Startup: Load from browser IndexedDB + check stateless AI & Sync status ---
 async function bootstrap() {
   const local = await loadLocalData();
@@ -537,6 +558,7 @@ async function bootstrap() {
   ]);
   state.aiServer = aiStatus;
   state.syncServer = syncStatus;
+  updatePrivacyNote(aiStatus.tracing);
   renderAll();
 
   if (state.settings.syncPassphrase && state.syncServer.enabled) {
@@ -683,41 +705,24 @@ async function silentlyOrganizeDiary(diaryId) {
   }
 }
 
-function buildDiaryContextForChat() {
-  const recentDiaries = state.diaries.slice(0, 10).map((d) => {
-    const title = d.title || '无题日记';
-    const body = (d.text || '').slice(0, 420);
-    const mood = d.aiMeta?.mood ? ` (情绪:${d.aiMeta.mood})` : '';
-    return `[日记 ${d.date}] 《${title}》${mood}\n${body}`;
-  });
-
-  const recentEntries = state.entries.slice(0, 28).map((e) => {
-    const dateStr = new Date(e.createdAt).toLocaleString('zh-CN', {
-      month: 'numeric',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-    const parts = [`[${dateStr}]`];
-    if (e.text) parts.push(e.text.slice(0, 240));
-    if (e.aiMeta?.imageCaption) parts.push(`[图片内容: ${e.aiMeta.imageCaption}]`);
-    else if (e.images?.length) parts.push(`[附带 ${e.images.length} 张图片]`);
-    if (e.links?.length) {
-      parts.push(`[链接: ${e.links.map((l) => l.title || l.url).join(' / ')}]`);
+// Anonymous random id kept on this device; groups its AI requests into one Langfuse session.
+function getTraceSessionId() {
+  const key = 'deardiary_trace_session';
+  try {
+    let id = localStorage.getItem(key);
+    if (!id) {
+      id = uid();
+      localStorage.setItem(key, id);
     }
-    if (e.aiMeta?.mood) parts.push(`(情绪:${e.aiMeta.mood})`);
-    return parts.join(' ');
-  });
+    return id;
+  } catch (e) {
+    return null;
+  }
+}
 
-  const openTodos = state.todos.filter((t) => !t.done).slice(0, 15).map((t) => `- ${t.text}`);
-
-  return [
-    recentDiaries.length ? `【长篇日记】\n${recentDiaries.join('\n\n')}` : '',
-    recentEntries.length ? `【近期树洞与随手记】\n${recentEntries.join('\n')}` : '',
-    openTodos.length ? `【未完成待办】\n${openTodos.join('\n')}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n\n') || '暂无记录';
+// Trace links are a developer aid, so they only appear when the page runs on this machine.
+function isLocalPreview() {
+  return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 }
 
 // --- Rendering ---
@@ -1456,9 +1461,41 @@ function renderLinks() {
     .join('');
 }
 
+function chatStepsHtml(steps) {
+  return (steps || []).map((label) => `<div class="chat-step">${escapeHtml(label)}</div>`).join('');
+}
+
+// A suggested todo stays a card until the user decides; nothing is written on the agent's word.
+function chatProposalsHtml(message) {
+  return (message.proposals || [])
+    .map((p) => {
+      const settled = p.status !== 'pending';
+      const actions = settled
+        ? `<span class="chat-proposal-note">${p.status === 'accepted' ? '已加入待办' : '先放着'}</span>`
+        : `<button type="button" class="chat-proposal-accept" data-proposal-accept="${escapeHtml(p.id)}">加入待办</button><button type="button" class="chat-proposal-dismiss" data-proposal-dismiss="${escapeHtml(p.id)}">先不用</button>`;
+      return `<div class="chat-proposal${settled ? ' settled' : ''}"><div class="chat-proposal-text">${escapeHtml(p.text)}</div>${p.reason ? `<div class="chat-proposal-reason">${escapeHtml(p.reason)}</div>` : ''}<div class="chat-proposal-actions">${actions}</div></div>`;
+    })
+    .join('');
+}
+
+// No whitespace between the children: .chat-bubble is pre-wrap, so indentation would render as
+// blank lines inside the bubble.
+function chatBubbleHtml(m) {
+  const traceUrl = m.traceId && isLocalPreview() && state.aiServer?.traceUrlBase ? `${state.aiServer.traceUrlBase}${m.traceId}` : '';
+  const isAssistant = m.role === 'assistant';
+  const steps = isAssistant ? `<div class="chat-steps"${m.pending ? ' id="chatDraftSteps"' : ''}>${chatStepsHtml(m.steps)}</div>` : '';
+  const traceLink = traceUrl ? `<a class="chat-trace" href="${escapeHtml(traceUrl)}" target="_blank" rel="noopener">Trace ↗</a>` : '';
+  return `<div class="chat-bubble ${m.role}${m.pending ? ' pending' : ''}"${m.id ? ` data-mid="${escapeHtml(m.id)}"` : ''}>${steps}<div class="chat-text"${m.pending ? ' id="chatDraftText"' : ''}>${escapeHtml(m.content)}</div>${isAssistant ? chatProposalsHtml(m) : ''}${traceLink}</div>`;
+}
+
+function scrollChat() {
+  const box = $('chatMessages');
+  box.scrollTop = box.scrollHeight;
+}
+
 function renderChat() {
   const box = $('chatMessages');
-  if (state.chatHistory.length === 0) {
+  if (state.chatHistory.length === 0 && !state.chatDraft) {
     box.innerHTML = `
       <div class="chat-welcome">
         <p>平时我不会打扰你。有什么想理一理的，或者只是想找人聊聊，随时开口就好。</p>
@@ -1472,10 +1509,22 @@ function renderChat() {
     return;
   }
 
-  box.innerHTML = state.chatHistory
-    .map((m) => `<div class="chat-bubble ${m.role}">${escapeHtml(m.content)}</div>`)
-    .join('');
-  box.scrollTop = box.scrollHeight;
+  const messages = [...state.chatHistory, ...(state.chatDraft ? [{ ...state.chatDraft, pending: true }] : [])];
+  box.innerHTML = messages.map(chatBubbleHtml).join('');
+  scrollChat();
+}
+
+// Streamed turns update just the pending bubble instead of re-rendering the whole conversation.
+function updateChatDraft() {
+  const draft = state.chatDraft;
+  const textEl = $('chatDraftText');
+  if (!draft || !textEl) {
+    renderChat();
+    return;
+  }
+  $('chatDraftSteps').innerHTML = chatStepsHtml(draft.steps);
+  textEl.textContent = draft.content;
+  scrollChat();
 }
 
 // --- Composer & Checklist & Images ---
@@ -1645,31 +1694,17 @@ async function runAiSearch() {
   btn.textContent = '寻找中...';
   btn.disabled = true;
 
-  const entryCatalog = state.entries.slice(0, 100).map((e) => ({
-    id: e.id,
-    date: e.createdAt.slice(0, 10),
-    text: (e.text || '').slice(0, 200),
-    summary: e.aiMeta?.summary || '',
-    mood: e.aiMeta?.mood || '',
-    tags: e.aiMeta?.tags || [],
-    imageCaption: e.aiMeta?.imageCaption || '',
-    links: (e.links || []).map((l) => `${l.title} ${l.description}`).join(' | '),
-  }));
-
-  const diaryCatalog = state.diaries.slice(0, 60).map((d) => ({
-    id: d.id,
-    date: d.date,
-    title: d.title || '无题日记',
-    text: (d.text || '').slice(0, 300),
-    summary: d.aiMeta?.summary || '',
-    mood: d.aiMeta?.mood || '',
-    tags: d.aiMeta?.tags || [],
-  }));
+  // The search agent reads full records through tools, so nothing is truncated here any more.
+  const { entries: entryCatalog, diaries: diaryCatalog } = buildMemorySnapshot({
+    entries: state.entries,
+    diaries: state.diaries,
+    todos: [],
+  });
 
   try {
     const data = await api('/api/ai/search', {
       method: 'POST',
-      body: JSON.stringify({ query: q, entryCatalog, diaryCatalog }),
+      body: JSON.stringify({ query: q, entryCatalog, diaryCatalog, today: localToday(), sessionId: getTraceSessionId() }),
     });
     await switchView('stream');
     state.aiMatchedEntryIds = data.matchedEntryIds || [];
@@ -1705,6 +1740,7 @@ async function runAiSearch() {
 
 // --- Companion Chat ---
 function toggleChat(open) {
+  if (!open) state.chatAbort?.abort();
   $('chatDrawer').classList.toggle('open', open);
   $('chatDrawer').setAttribute('aria-hidden', String(!open));
   $('chatBackdrop').classList.toggle('hidden', !open);
@@ -1714,50 +1750,141 @@ function toggleChat(open) {
 }
 
 async function sendChatMessage(text) {
+  // While a turn is streaming the send button acts as "stop".
+  if (state.chatAbort) {
+    state.chatAbort.abort();
+    return;
+  }
+
   const msg = text.trim();
   if (!msg) return;
 
   const sendBtn = $('chatSendBtn');
   const input = $('chatInput');
-  sendBtn.disabled = true;
+  sendBtn.textContent = '停止';
   input.value = '';
 
   const recentChat = state.chatHistory.slice(-12).map(({ role, content }) => ({ role, content }));
   const userMsg = { id: uid(), role: 'user', content: msg, createdAt: new Date().toISOString() };
   state.chatHistory.push(userMsg);
-  state.chatHistory.push({ id: 'tmp-a', role: 'assistant', content: '正在安静思考...' });
+  state.chatDraft = { role: 'assistant', content: '', steps: [], proposals: [] };
   renderChat();
+  await persist();
+
+  // The agent reads the diary through tools on the server, so the whole (bounded) snapshot travels
+  // with the request instead of a prebuilt context string.
+  const payload = {
+    message: msg,
+    recentChat,
+    memory: buildMemorySnapshot({ entries: state.entries, diaries: state.diaries, todos: state.todos }),
+    companionName: state.settings.companionName || '留白',
+    today: localToday(),
+    sessionId: getTraceSessionId(),
+  };
+
+  const controller = new AbortController();
+  state.chatAbort = controller;
+  const onEvent = (event) => applyChatEvent(event);
 
   try {
-    const { reply } = await api('/api/ai/chat', {
-      method: 'POST',
-      body: JSON.stringify({
-        message: msg,
-        recentChat,
-        diaryContext: buildDiaryContextForChat(),
-        companionName: state.settings.companionName || '留白',
-      }),
-    });
-    state.chatHistory = state.chatHistory.filter((m) => m.id !== 'tmp-a');
-    state.chatHistory.push({
-      id: uid(),
-      role: 'assistant',
-      content: reply,
-      createdAt: new Date().toISOString(),
-    });
-    if (state.chatHistory.length > 80) state.chatHistory = state.chatHistory.slice(-80);
-    await persist();
-    renderChat();
+    let ended;
+    try {
+      ended = await streamNdjson('/api/ai/agent/chat', { body: payload, signal: controller.signal, onEvent });
+    } catch (err) {
+      if (controller.signal.aborted) throw err;
+      // No stream arrived (an older deployment or a buffering proxy): same payload, plain JSON.
+      ended = await fallbackChat(payload, onEvent);
+    }
+    finishChatTurn(ended, userMsg, controller.signal.aborted);
   } catch (err) {
-    state.chatHistory = state.chatHistory.filter((m) => m.id !== 'tmp-a' && m.id !== userMsg.id);
-    renderChat();
-    showToast(err.message, 3200);
+    if (controller.signal.aborted) finishChatTurn(null, userMsg, true);
+    else failChatTurn(err.message, userMsg);
   } finally {
+    if (state.chatAbort === controller) state.chatAbort = null;
+    sendBtn.textContent = '发送';
     sendBtn.disabled = false;
   }
 }
 
+function applyChatEvent(event) {
+  const draft = state.chatDraft;
+  if (!draft) return;
+  if (event.type === 'step') draft.steps.push(event.label);
+  else if (event.type === 'proposal') {
+    draft.proposals.push({ id: event.id, text: event.text, reason: event.reason || '', status: 'pending' });
+  } else if (event.type === 'token') draft.content += event.text;
+  else if (event.type === 'reset') draft.content = '';
+  else return;
+  updateChatDraft();
+}
 
+async function fallbackChat(payload, onEvent) {
+  const data = await api('/api/ai/chat', { method: 'POST', body: JSON.stringify(payload) });
+  onEvent({ type: 'token', text: data.reply });
+  return { type: 'done', traceId: data.traceId };
+}
+
+function finishChatTurn(ended, userMsg, aborted) {
+  const draft = state.chatDraft;
+  state.chatDraft = null;
+  if (!aborted && ended?.type === 'error') {
+    failChatTurn(ended.message || '留白这次没有回应', userMsg);
+    return;
+  }
+  // Stopped before anything came back: hand the message back to the composer.
+  if (!draft || !draft.content.trim()) {
+    failChatTurn('', userMsg, true);
+    return;
+  }
+  state.chatHistory.push({
+    id: uid(),
+    role: 'assistant',
+    content: draft.content.trim(),
+    createdAt: new Date().toISOString(),
+    steps: draft.steps,
+    proposals: draft.proposals,
+    traceId: ended?.traceId,
+  });
+  if (state.chatHistory.length > 80) state.chatHistory = state.chatHistory.slice(-80);
+  persist();
+  renderChat();
+}
+
+function failChatTurn(message, userMsg, silent = false) {
+  state.chatDraft = null;
+  state.chatHistory = state.chatHistory.filter((m) => m.id !== userMsg.id);
+  $('chatInput').value = userMsg.content; // so it can be retried without retyping
+  persist();
+  renderChat();
+  if (message && !silent) showToast(message, 3200);
+}
+
+function settleProposal(proposalId, accept) {
+  const proposal = [...state.chatHistory, state.chatDraft]
+    .flatMap((m) => m?.proposals || [])
+    .find((p) => p.id === proposalId && p.status === 'pending');
+  if (!proposal) return;
+  if (accept) {
+    const duplicate = state.todos.some((t) => !t.done && t.text.trim().toLowerCase() === proposal.text.trim().toLowerCase());
+    if (!duplicate) {
+      state.todos.unshift({
+        id: uid(),
+        text: proposal.text,
+        done: false,
+        sourceEntryId: null,
+        groupTitle: '',
+        source: 'ai',
+        createdAt: new Date().toISOString(),
+      });
+    }
+    proposal.status = 'accepted';
+    showToast(duplicate ? '待办里已经有这一条了' : '已加入待办');
+  } else {
+    proposal.status = 'dismissed';
+  }
+  persist();
+  renderAll();
+}
 
 // --- Event Listeners ---
 function bindEvents() {
@@ -2253,9 +2380,17 @@ function bindEvents() {
   $('closeChatBtn').addEventListener('click', () => toggleChat(false));
   $('chatBackdrop').addEventListener('click', () => toggleChat(false));
   $('clearChatBtn').addEventListener('click', async () => {
+    state.chatAbort?.abort();
     state.chatHistory = [];
+    state.chatDraft = null;
     await persist();
     renderChat();
+  });
+  $('chatMessages').addEventListener('click', (e) => {
+    const accept = e.target.closest('[data-proposal-accept]');
+    const dismiss = e.target.closest('[data-proposal-dismiss]');
+    if (accept) settleProposal(accept.dataset.proposalAccept, true);
+    else if (dismiss) settleProposal(dismiss.dataset.proposalDismiss, false);
   });
   $('chatForm').addEventListener('submit', (e) => {
     e.preventDefault();

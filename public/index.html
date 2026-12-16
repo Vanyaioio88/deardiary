@@ -24,7 +24,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/styles.css?v=19" />
+  <link rel="stylesheet" href="/styles.css?v=22" />
 </head>
 <body>
   <div class="app-shell">
@@ -246,7 +246,7 @@
     <footer class="quiet-footer">
       <button type="button" class="backup-reminder hidden" id="backupReminder"></button>
       <div class="footer-row">
-        <span>日记与图片保存在当前浏览器本机，换设备或清缓存会丢失；使用 AI 功能时，所选内容会加密传输给大模型服务商（如 DeepSeek）用于生成回复</span>
+        <span id="footerPrivacyNote">日记与图片保存在当前浏览器本机，换设备或清缓存会丢失；使用 AI 功能时，所选内容会加密传输给大模型服务商（如 DeepSeek）用于生成回复</span>
         <span class="footer-links">
           <button type="button" class="footer-link" id="exportJsonBtn">备份数据</button>
           <span aria-hidden="true">·</span>
@@ -324,7 +324,13 @@
         <button type="button" class="pin-key" data-pin="9">9</button>
         <button type="button" class="pin-key pin-key-ghost" data-pin="clear">清空</button>
         <button type="button" class="pin-key" data-pin="0">0</button>
-        <button type="button" class="pin-key pin-key-ghost" data-pin="back">⌫</button>
+        <button type="button" class="pin-key pin-key-ghost pin-key-back" data-pin="back" aria-label="删除">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 6H9.5a2 2 0 0 0-1.5.68L3 12l5 5.32A2 2 0 0 0 9.5 18H21a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1z"/>
+            <line x1="18" y1="9.5" x2="13" y2="14.5"/>
+            <line x1="13" y1="9.5" x2="18" y2="14.5"/>
+          </svg>
+        </button>
       </div>
     </div>
   </div>
@@ -393,6 +399,6 @@
   <!-- Subtle Toast -->
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="/app.js?v=14"></script>
+  <script type="module" src="/app.js?v=17"></script>
 </body>
 </html>
