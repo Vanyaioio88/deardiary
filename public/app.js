@@ -58,6 +58,19 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+const viewportMeta = document.querySelector('meta[name="viewport"]');
+const baseViewport = viewportMeta?.getAttribute('content') || 'width=device-width, initial-scale=1.0';
+
+// iOS Safari / the WeChat in-app browser zoom the whole page when a focused form control
+// renders below 16px. Lock the viewport while the chat drawer is open, and restore the user's
+// normal pinch-zoom ability when it closes.
+function setChatZoomLock(locked) {
+  if (!viewportMeta) return;
+  viewportMeta.setAttribute(
+    'content',
+    locked ? `${baseViewport}, maximum-scale=1, user-scalable=no` : baseViewport
+  );
+}
 
 function uid() {
   if (crypto?.randomUUID) return crypto.randomUUID();
@@ -1741,6 +1754,7 @@ async function runAiSearch() {
 // --- Companion Chat ---
 function toggleChat(open) {
   if (!open) state.chatAbort?.abort();
+  setChatZoomLock(open);
   $('chatDrawer').classList.toggle('open', open);
   $('chatDrawer').setAttribute('aria-hidden', String(!open));
   $('chatBackdrop').classList.toggle('hidden', !open);

@@ -1489,11 +1489,13 @@ html, body {
 
 .chat-input-bar textarea {
   flex: 1;
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 8px 11px;
   font-family: inherit;
-  font-size: 14px;
+  /* Keep this at 16px: smaller text makes iOS Safari and WeChat zoom on focus. */
+  font-size: 16px;
   resize: none;
   outline: none;
   background: var(--bg);
