@@ -8,7 +8,10 @@
     "AI_BASE_URL": "https://api.deepseek.com",
     "AI_MODEL": "deepseek-flash",
     "DAILY_CHAT_LIMIT": "30",
-    "DAILY_ORGANIZE_LIMIT": "60"
+    "DAILY_ORGANIZE_LIMIT": "60",
+    "LANGFUSE_HOST": "https://jp.cloud.langfuse.com",
+    "LANGFUSE_PROJECT_ID": "cmxpinrro000tad0nan2kkcpp",
+    "LANGFUSE_REDACT": "true"
   },
   "assets": {
     "directory": "./public",

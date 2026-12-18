@@ -183,6 +183,7 @@ LLM 评审（temperature 0）：有据性、语气、有用性等 1–5 分，�
 - 101 个单测全部通过（`npm test`），覆盖 Agent 循环的每条保护措施、OTLP 报文结构、检索排序、工具校验、Prompt 回退、`.env` 读取、评测指标、token 统计、费用估算与报告；另有一个回归测试检查前端和各个运行时引用的模块文件都真实存在。
 - 2026-12-18 用真实 DeepSeek 模型在本机跑通了流式对话、非流式降级和「AI 找」三条链路：流式对话返回了 `step` → `token` → `done` 的完整 NDJSON 事件流，工具调用后的回答能引用检索到的记录；「AI 找」只返回快照里真实存在的记录 id。
 - 2026-12-18 推送到 GitHub 后，线上 https://diary.vanyalab.cc 自动部署成功：`/api/ai/status` 已返回 `agent.streaming`，线上流式对话（真实 DeepSeek）返回 150 个 token 事件、6 个步骤事件和 `done`；「AI 找」返回了期望的两个 id。无头 Chrome 加载线上页面后，`app.js`、`agent-stream.js`、`memory-snapshot.js` 全部加载成功，没有 JS 异常，点击「聊一聊」能打开对话抽屉。
+- 2026-12-18 线上 Cloudflare Production 环境已配置 Langfuse，`/api/ai/status` 返回 `tracing: "redacted"`。从线上发一条流式对话（trace `aba36def819a381be53097184d8ea006`）后，用 Langfuse 接口读回 8 个 observation：1 个 `chat` agent、3 个 `deepseek-flash` generation（带 token/reasoning 用量）和 4 个 tool，环境为 `production`；system prompt 和工具结果已被替换成 `[redacted len=… sha=…]`，没有日记正文。非秘密的 `LANGFUSE_HOST` / `LANGFUSE_PROJECT_ID` / `LANGFUSE_REDACT` 已补进 `wrangler.jsonc`，`LANGFUSE_SECRET_KEY` 只存在于 Cloudflare Secret 与本地 `.env`。
 - 用本地假模型在浏览器里跑通了完整交互：NDJSON 事件流、步骤提示、流式正文、待办提案、接受 / 忽略、刷新后持久化、中途停止、非流式降级接口、「AI 找」。
 - **Langfuse Cloud 连通，并把数据读回来核对过**：
   - `npm run langfuse:smoke` 通过。用读取接口把 Trace 读回来，层级、输入输出、Token 用量、模型名、Session ID、Prompt 名称和版本都和发出去的一致。
@@ -204,7 +205,7 @@ LLM 评审（temperature 0）：有据性、语气、有用性等 1–5 分，�
 - 没有新旧实现的对比数字。评测框架已就绪并通过彩排，需要先跑 `--impl v1` 和 `--impl v2`。
 - 有两处只在 Langfuse 页面上才能确认，我只通过接口核对了数据、没看界面：Prompt 详情页是否关联到对应的 Trace；实验是否能按实验名分组浏览。
 - Langfuse 不显示 DeepSeek 的费用（价目表里没有这个模型），Token 数是准的，费用靠评测里的估算。
-- 线上运行时的日志/Trace 还没有核对（线上 `tracing` 目前返回 `off`，需要在托管环境配置 Langfuse 环境变量后再看）。
+- Cloudflare 的 Workers Observability 里 Logs / Traces 开关仍未开启，线上排查目前只看 Langfuse 的 redacted trace。
 
 ## 8. 已知取舍与后续方向
 
