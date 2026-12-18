@@ -178,9 +178,11 @@ LLM 评审（temperature 0）：有据性、语气、有用性等 1–5 分，�
 
 ## 7. 验证状态
 
-已完成并有证据的（2026-12-16）：
+已完成并有证据的（2026-12-16，2026-12-18 补充线上验证）：
 
 - 101 个单测全部通过（`npm test`），覆盖 Agent 循环的每条保护措施、OTLP 报文结构、检索排序、工具校验、Prompt 回退、`.env` 读取、评测指标、token 统计、费用估算与报告；另有一个回归测试检查前端和各个运行时引用的模块文件都真实存在。
+- 2026-12-18 用真实 DeepSeek 模型在本机跑通了流式对话、非流式降级和「AI 找」三条链路：流式对话返回了 `step` → `token` → `done` 的完整 NDJSON 事件流，工具调用后的回答能引用检索到的记录；「AI 找」只返回快照里真实存在的记录 id。
+- 2026-12-18 推送到 GitHub 后，线上 https://diary.vanyalab.cc 自动部署成功：`/api/ai/status` 已返回 `agent.streaming`，线上流式对话（真实 DeepSeek）返回 150 个 token 事件、6 个步骤事件和 `done`；「AI 找」返回了期望的两个 id。无头 Chrome 加载线上页面后，`app.js`、`agent-stream.js`、`memory-snapshot.js` 全部加载成功，没有 JS 异常，点击「聊一聊」能打开对话抽屉。
 - 用本地假模型在浏览器里跑通了完整交互：NDJSON 事件流、步骤提示、流式正文、待办提案、接受 / 忽略、刷新后持久化、中途停止、非流式降级接口、「AI 找」。
 - **Langfuse Cloud 连通，并把数据读回来核对过**：
   - `npm run langfuse:smoke` 通过。用读取接口把 Trace 读回来，层级、输入输出、Token 用量、模型名、Session ID、Prompt 名称和版本都和发出去的一致。
@@ -198,11 +200,11 @@ LLM 评审（temperature 0）：有据性、语气、有用性等 1–5 分，�
 
 **还没有做的：**
 
-- 没有在真实模型（DeepSeek）上跑过。工具调用的效果、JSON 模式与工具是否冲突、评审模型打分是否稳定、实际延迟和费用，都要等跑完评测才知道。
+- 没有在真实模型（DeepSeek）上跑完整评测。工具调用的效果、JSON 模式与工具是否冲突、评审模型打分是否稳定、实际延迟和费用，都要等跑完评测才知道；目前只做了上面那三条线上冒烟。
 - 没有新旧实现的对比数字。评测框架已就绪并通过彩排，需要先跑 `--impl v1` 和 `--impl v2`。
 - 有两处只在 Langfuse 页面上才能确认，我只通过接口核对了数据、没看界面：Prompt 详情页是否关联到对应的 Trace；实验是否能按实验名分组浏览。
 - Langfuse 不显示 DeepSeek 的费用（价目表里没有这个模型），Token 数是准的，费用靠评测里的估算。
-- 没有在 Cloudflare Workers 上实际部署验证过，只做了代码层面的兼容（不依赖 Node 专有接口）。
+- 线上运行时的日志/Trace 还没有核对（线上 `tracing` 目前返回 `off`，需要在托管环境配置 Langfuse 环境变量后再看）。
 
 ## 8. 已知取舍与后续方向
 
@@ -236,3 +238,13 @@ LLM 评审（temperature 0）：有据性、语气、有用性等 1–5 分，�
 - 区域地址要写进 `LANGFUSE_HOST`：欧盟 `https://cloud.langfuse.com`（代码默认值）、美国 `https://us.cloud.langfuse.com`、日本 `https://jp.cloud.langfuse.com`。
 
 字段映射的权威来源是官方文档：[OpenTelemetry for LLM Observability](https://langfuse.com/integrations/native/opentelemetry)、[Experiments via OpenTelemetry](https://langfuse.com/integrations/native/opentelemetry/experiments)。
+
+## 10. 线上事故复盘：提交不完整导致的白屏（2026-12-18）
+
+**现象。** 线上 https://diary.vanyalab.cc 打开后应用不可用；`/agent-stream.js`、`/memory-snapshot.js` 返回 404，`POST /api/ai/agent/chat` 返回 `接口不存在`。线上 `app.js` 与仓库 `main` 的版本逐字节一致，说明不是缓存问题。
+
+**原因。** 上一条提交 `a4aca82` 里的 `public/app.js` 已经 `import './memory-snapshot.js'` 和 `import './agent-stream.js'`，但这两个文件、`lib/` 下的 Agent 代码和 `functions/api/ai/agent/chat.js` 都还留在工作区没有提交。推上去的 `main` 因此引用了不存在的模块，浏览器在加载入口脚本时就失败，整个应用的 JS 都没有执行。
+
+**修复。** 把所有 Agent 相关文件补进提交 `45272bc`（前端模块、服务端循环、四个运行时入口、Prompt、评测、测试、文档），并修好 `test/eval.test.mjs` 的两处漏导入。新增 `test/assets.test.mjs`：递归检查代码里每个相对模块 import 是否真实存在、`index.html` 引用的静态资源是否存在、两个流式接口文件是否存在——以后再把「只提交了一半」的改动推上线，测试会先失败。
+
+**验证。** 推送后线上自动部署，静态文件哈希与本机一致，`/api/ai/status` 返回 `agent.streaming: true`。线上真实 DeepSeek 流式对话返回完整 NDJSON（步骤 → 正文 → done），「AI 找」返回正确的记录 id；无头 Chrome 加载页面无 JS 异常，能打开对话抽屉。详见[验证状态](#验证状态)。
