@@ -1457,8 +1457,8 @@ html, body {
   max-width: 86%;
   padding: 11px 14px;
   border-radius: 14px;
-  font-size: 14px;
-  line-height: 1.7;
+  font-size: 16px;
+  line-height: 1.75;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -1520,7 +1520,7 @@ html, body {
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.6;
   color: var(--ink-secondary);
 }
@@ -1565,7 +1565,7 @@ html, body {
   border-radius: 10px;
   border: 1px dashed var(--rose);
   background: var(--rose-soft);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.5;
 }
 
