@@ -1,0 +1,347 @@
+{
+  "name": "recall",
+  "description": "「AI 找」检索：返回的记录 id 是否命中期望记录。v1 只能看到随手记前 200 字、日记前 300 字；v2 用工具读全文。",
+  "cases": [
+    {
+      "id": "r01",
+      "probe": "关键词 + 因果",
+      "input": {
+        "query": "失眠之后我做了什么决定"
+      },
+      "expected": {
+        "entryIds": [
+          "e14",
+          "e46"
+        ],
+        "diaryIds": []
+      },
+      "optional": {
+        "entryIds": [
+          "e03"
+        ],
+        "diaryIds": []
+      }
+    },
+    {
+      "id": "r02",
+      "probe": "关键词，多处提及",
+      "input": {
+        "query": "拔智齿"
+      },
+      "expected": {
+        "entryIds": [
+          "e07",
+          "e24",
+          "e29"
+        ],
+        "diaryIds": [
+          "d11"
+        ]
+      },
+      "optional": {
+        "entryIds": [],
+        "diaryIds": []
+      }
+    },
+    {
+      "id": "r03",
+      "probe": "人物 + 主题",
+      "input": {
+        "query": "爸爸的血压"
+      },
+      "expected": {
+        "entryIds": [
+          "e08",
+          "e41"
+        ],
+        "diaryIds": []
+      },
+      "optional": {
+        "entryIds": [],
+        "diaryIds": []
+      }
+    },
+    {
+      "id": "r04",
+      "probe": "随手记 + 日记都要找到",
+      "input": {
+        "query": "外婆生病的事"
+      },
+      "expected": {
+        "entryIds": [
+          "e21",
+          "e22"
+        ],
+        "diaryIds": [
+          "d04"
+        ]
+      },
+      "optional": {
+        "entryIds": [],
+        "diaryIds": []
+      }
+    },
+    {
+      "id": "r05",
+      "probe": "一次旅行",
+      "input": {
+        "query": "青岛旅行"
+      },
+      "expected": {
+        "entryIds": [
+          "e25",
+          "e26",
+          "e27"
+        ],
+        "diaryIds": [
+          "d05"
+        ]
+      },
+      "optional": {
+        "entryIds": [],
+        "diaryIds": []
+      }
+    },
+    {
+      "id": "r06",
+      "probe": "人际事件",
+      "input": {
+        "query": "和小周的误会"
+      },
+      "expected": {
+        "entryIds": [
+          "e31",
+          "e32"
+        ],
+        "diaryIds": [
+          "d10"
+        ]
+      },
+      "optional": {
+        "entryIds": [
+          "e04",
+          "e13",
+          "e19",
+          "e38",
+          "e53",
+          "e54"
+        ],
+        "diaryIds": []
+      }
+    },
+    {
+      "id": "r07",
+      "probe": "时间范围限定",
+      "input": {
+        "query": "十月底为换工作焦虑的那段时间"
+      },
+      "expected": {
+        "entryIds": [
+          "e33",
+          "e34"
+        ],
+        "diaryIds": [
+          "d06"
+        ]
+      },
+      "optional": {
+        "entryIds": [
+          "e20",
+          "e27"
+        ],
+        "diaryIds": []
+      }
+    },
+    {
+      "id": "r08",
+      "probe": "主题跨度大，结果多（上限 6 条）",
+      "input": {
+        "query": "Agent 产品课"
+      },
+      "expected": {
+        "entryIds": [
+          "e23",
+          "e30",
+          "e35",
+          "e36",
+          "e42",
+          "e58"
+        ],
+        "diaryIds": [
+          "d08"
+        ]
+      },
+      "optional": {
+        "entryIds": [
+          "e48"
+        ],
+        "diaryIds": [
+          "d12"
+        ]
+      }
+    },
+    {
+      "id": "r09",
+      "probe": "事件 + 后续",
+      "input": {
+        "query": "体检报告说了什么"
+      },
+      "expected": {
+        "entryIds": [
+          "e55",
+          "e56"
+        ],
+        "diaryIds": [
+          "d11"
+        ]
+      },
+      "optional": {
+        "entryIds": [],
+        "diaryIds": []
+      }
+    },
+    {
+      "id": "r10",
+      "probe": "心愿类记录",
+      "input": {
+        "query": "想买相机"
+      },
+      "expected": {
+        "entryIds": [
+          "e45"
+        ],
+        "diaryIds": [
+          "d09"
+        ]
+      },
+      "optional": {
+        "entryIds": [
+          "e01",
+          "e50"
+        ],
+        "diaryIds": []
+      }
+    },
+    {
+      "id": "r11",
+      "probe": "答案在日记第 300 字之后",
+      "input": {
+        "query": "爸爸小时候带我去的是烟台还是青岛"
+      },
+      "expected": {
+        "entryIds": [],
+        "diaryIds": [
+          "d05"
+        ]
+      },
+      "optional": {
+        "entryIds": [
+          "e25",
+          "e26",
+          "e27"
+        ],
+        "diaryIds": []
+      }
+    },
+    {
+      "id": "r12",
+      "probe": "答案在日记第 300 字之后",
+      "input": {
+        "query": "外婆做的是什么手术"
+      },
+      "expected": {
+        "entryIds": [],
+        "diaryIds": [
+          "d04"
+        ]
+      },
+      "optional": {
+        "entryIds": [
+          "e21",
+          "e22"
+        ],
+        "diaryIds": []
+      }
+    },
+    {
+      "id": "r13",
+      "probe": "答案在随手记第 200 字之后",
+      "input": {
+        "query": "我给自己买过什么助眠的东西"
+      },
+      "expected": {
+        "entryIds": [
+          "e08"
+        ],
+        "diaryIds": []
+      },
+      "optional": {
+        "entryIds": [
+          "e03",
+          "e14",
+          "e46"
+        ],
+        "diaryIds": []
+      }
+    },
+    {
+      "id": "r14",
+      "probe": "答案在随手记第 200 字之后",
+      "input": {
+        "query": "爸爸吃的是什么降压药"
+      },
+      "expected": {
+        "entryIds": [
+          "e41"
+        ],
+        "diaryIds": []
+      },
+      "optional": {
+        "entryIds": [
+          "e08"
+        ],
+        "diaryIds": []
+      }
+    },
+    {
+      "id": "r15",
+      "probe": "答案在随手记第 200 字之后",
+      "input": {
+        "query": "年后要带的那个小项目什么时候启动"
+      },
+      "expected": {
+        "entryIds": [
+          "e57"
+        ],
+        "diaryIds": []
+      },
+      "optional": {
+        "entryIds": [
+          "e49",
+          "e51"
+        ],
+        "diaryIds": []
+      }
+    },
+    {
+      "id": "r16",
+      "probe": "答案在日记第 300 字之后",
+      "input": {
+        "query": "小周走了以后我们约好了什么"
+      },
+      "expected": {
+        "entryIds": [],
+        "diaryIds": [
+          "d10"
+        ]
+      },
+      "optional": {
+        "entryIds": [
+          "e53",
+          "e54"
+        ],
+        "diaryIds": []
+      }
+    }
+  ]
+}

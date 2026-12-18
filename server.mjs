@@ -1,41 +1,20 @@
 import http from 'node:http';
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadDotEnv } from './lib/env.mjs';
+import { getTracingMode } from './lib/tracing.mjs';
 import {
+  buildAiStatus,
   getAiConfig,
   handleOrganize,
   handleSearch,
   handleChat,
+  runChatStream,
   fetchLinkPreview,
 } from './lib/ai.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-function loadDotEnv(rootDir) {
-  try {
-    const envPath = path.join(rootDir, '.env');
-    if (!fs.existsSync(envPath)) return;
-    const raw = fs.readFileSync(envPath, 'utf-8');
-    for (const line of raw.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#')) continue;
-      const eq = trimmed.indexOf('=');
-      if (eq === -1) continue;
-      const key = trimmed.slice(0, eq).trim();
-      let val = trimmed.slice(eq + 1).trim();
-      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-        val = val.slice(1, -1);
-      }
-      if (key && !(key in process.env)) {
-        process.env[key] = val;
-      }
-    }
-  } catch {
-    // Ignore .env read errors
-  }
-}
 
 loadDotEnv(__dirname);
 
@@ -58,6 +37,11 @@ const MIME_TYPES = {
 };
 
 function sendJson(res, status, payload) {
+  // A streaming route may have already sent its headers; ending is all that is left to do.
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -92,12 +76,7 @@ async function readJsonBody(req, maxBytes = 10 * 1024 * 1024) {
 
 async function handleApi(req, res, pathname) {
   if (req.method === 'GET' && pathname === '/api/ai/status') {
-    const cfg = getAiConfig(req);
-    return sendJson(res, 200, {
-      enabled: cfg.enabled,
-      dailyChatLimit: cfg.dailyChatLimit,
-      dailyOrganizeLimit: cfg.dailyOrganizeLimit,
-    });
+    return sendJson(res, 200, buildAiStatus(req));
   }
 
   if (req.method === 'GET' && pathname === '/api/sync/status') {
@@ -130,6 +109,35 @@ async function handleApi(req, res, pathname) {
       return sendJson(res, 200, { ok: true, updatedAt: body.updatedAt || new Date().toISOString() });
     }
     return sendJson(res, 405, { error: '不支持的请求方式' });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/ai/agent/chat') {
+    const body = await readJsonBody(req);
+    const controller = new AbortController();
+    // 'close' also fires when the response completes normally; writableFinished tells them apart.
+    res.on('close', () => {
+      if (!res.writableFinished) controller.abort();
+    });
+    res.writeHead(200, {
+      'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Accel-Buffering': 'no',
+    });
+    try {
+      await runChatStream(
+        req,
+        body,
+        (event) => {
+          if (!res.writableEnded) res.write(`${JSON.stringify(event)}\n`);
+        },
+        { signal: controller.signal }
+      );
+    } catch (err) {
+      // Headers are already out, so the failure travels as an event instead of a 500.
+      if (!res.writableEnded) res.write(`${JSON.stringify({ type: 'error', message: err.message || 'AI 对话失败' })}\n`);
+    }
+    res.end();
+    return;
   }
 
   if (req.method === 'POST' && pathname === '/api/ai/organize') {
@@ -205,5 +213,11 @@ server.listen(PORT, HOST, () => {
   const cfg = getAiConfig();
   console.log(`\n  DearDiary 本地预览已启动 → http://${HOST}:${PORT}`);
   console.log(`  隐私模式：所有用户内容均保存在浏览器本地（IndexedDB），服务端不落盘任何数据`);
-  console.log(`  AI 转发状态：${cfg.enabled ? `已启用 (${cfg.provider} / ${cfg.model})` : '未配置 AI_API_KEY（可在根目录创建 .env 填入 AI_API_KEY）'}\n`);
+  console.log(`  AI 状态：${cfg.enabled ? `已启用 (${cfg.provider} / ${cfg.model})` : '未配置 AI_API_KEY（可在根目录创建 .env 填入 AI_API_KEY）'}`);
+  const tracing = {
+    off: '未配置（在 .env 里设置 LANGFUSE_SECRET_KEY 与 LANGFUSE_PROJECT_ID 后开启）',
+    redacted: '已开启，脱敏模式',
+    full: '已开启，完整上报',
+  }[getTracingMode()];
+  console.log(`  观测（Langfuse）：${tracing}\n`);
 });

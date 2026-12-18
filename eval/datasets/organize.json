@@ -1,0 +1,12 @@
+{
+  "name": "organize",
+  "description": "后台整理的结构化输出：摘要是否忠实、简洁（LLM 评审），字段是否合规（代码评估）。v1 与 v2 用同一份提示词，用作回归检查。",
+  "cases": [
+    { "id": "o01", "probe": "长随手记，含具体名词", "input": { "kind": "entry", "id": "e08" } },
+    { "id": "o02", "probe": "长随手记，含价格与决定", "input": { "kind": "entry", "id": "e23" } },
+    { "id": "o03", "probe": "长随手记，药名在末尾", "input": { "kind": "entry", "id": "e41" } },
+    { "id": "o04", "probe": "短随手记，无明显情绪", "input": { "kind": "entry", "id": "e05" } },
+    { "id": "o05", "probe": "长日记，情绪复杂", "input": { "kind": "diary", "id": "d06" } },
+    { "id": "o06", "probe": "长日记，多主题", "input": { "kind": "diary", "id": "d09" } }
+  ]
+}

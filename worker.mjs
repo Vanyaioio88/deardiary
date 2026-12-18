@@ -1,10 +1,12 @@
 import {
-  getAiConfig,
+  buildAiStatus,
   handleOrganize,
   handleSearch,
   handleChat,
+  runChatStream,
   fetchLinkPreview,
 } from './lib/ai.mjs';
+import { createNdjsonStream } from './lib/ndjson.mjs';
 
 async function sha256Hex(str) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
@@ -16,20 +18,24 @@ async function sha256Hex(str) {
 const VAULT_ID_RE = /^[a-f0-9]{64}$/;
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, executionCtx) {
     const url = new URL(request.url);
     const { pathname } = url;
-    const ctx = { request, env };
+    // waitUntil lets the Langfuse upload finish after the response has been sent.
+    const ctx = { request, env, waitUntil: (promise) => executionCtx?.waitUntil?.(promise) };
 
     if (pathname.startsWith('/api/')) {
       try {
         if (request.method === 'GET' && pathname === '/api/ai/status') {
-          const cfg = getAiConfig(ctx);
-          return Response.json({
-            enabled: cfg.enabled,
-            dailyChatLimit: cfg.dailyChatLimit,
-            dailyOrganizeLimit: cfg.dailyOrganizeLimit,
-          });
+          return Response.json(buildAiStatus(ctx));
+        }
+
+        if (request.method === 'POST' && pathname === '/api/ai/agent/chat') {
+          const body = await request.json().catch(() => ({}));
+          const out = createNdjsonStream();
+          // The turn runs in the background while events stream into the response body.
+          executionCtx?.waitUntil?.(runChatStream(ctx, body, out.write, { signal: out.signal }).then(out.close, out.close));
+          return out.response;
         }
 
         if (request.method === 'GET' && pathname === '/api/sync/status') {

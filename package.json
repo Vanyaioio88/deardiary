@@ -1,9 +1,15 @@
 {
   "name": "dear-diary",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "fake:model": "node scripts/fake-model.mjs",
+    "test": "node --test \"test/*.test.mjs\"",
+    "eval": "node eval/run.mjs",
+    "prompts:build": "node scripts/build-prompt-fallback.mjs",
+    "prompts:push": "node scripts/push-prompts.mjs",
+    "langfuse:smoke": "node scripts/langfuse-smoke.mjs"
   }
 }

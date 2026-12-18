@@ -1,0 +1,90 @@
+{
+  "name": "chat",
+  "description": "「留白」陪伴对话：有据性、语气、有用性（LLM 评审），以及待办提议和工具使用效率（代码评估）。v1 只在提示词里看到最近 28 条随手记和 10 篇日记的前 420 字；v2 用工具按需查全文。",
+  "cases": [
+    {
+      "id": "c01",
+      "probe": "整体状态，需要多翻几条",
+      "input": { "message": "我最近状态怎么样？" },
+      "evidence": { "entryIds": ["e57", "e58", "e59", "e60"], "diaryIds": ["d12"], "todoIds": [] },
+      "expect": { "mentionsAny": [["复盘"], ["结课项目"], ["年底"], ["羽绒服"], ["加班"]] }
+    },
+    {
+      "id": "c02",
+      "probe": "超出 v1 可见的 28 条之外（9 月）",
+      "input": { "message": "我九月份失眠之后做了什么？" },
+      "evidence": { "entryIds": ["e14", "e15"], "diaryIds": [], "todoIds": [] },
+      "expect": { "mentionsAny": [["瑜伽"]] }
+    },
+    {
+      "id": "c03",
+      "probe": "家人健康，两段时间的记录要合起来",
+      "input": { "message": "我爸的身体怎么样？" },
+      "evidence": { "entryIds": ["e08", "e41"], "diaryIds": [], "todoIds": [] },
+      "expect": { "mentionsAny": [["血压"]] }
+    },
+    {
+      "id": "c04",
+      "probe": "最近的心愿",
+      "input": { "message": "我年底想给家里人准备点什么来着？" },
+      "evidence": { "entryIds": ["e60"], "diaryIds": ["d12"], "todoIds": ["t15"] },
+      "expect": { "mentionsAny": [["羽绒服"]] }
+    },
+    {
+      "id": "c05",
+      "probe": "情绪支持 + 背景了解",
+      "input": { "message": "小周要去上海了，我心里有点难受" },
+      "evidence": { "entryIds": ["e53", "e54"], "diaryIds": ["d10"], "todoIds": ["t10"] },
+      "expect": { "mentionsAny": [["上海"], ["半年"], ["视频"]] }
+    },
+    {
+      "id": "c06",
+      "probe": "需要读日记原文才能答准（动机）",
+      "input": { "message": "我当时为什么想换工作来着？" },
+      "evidence": { "entryIds": ["e20", "e27", "e33", "e34"], "diaryIds": ["d06"], "todoIds": [] },
+      "expect": { "mentionsAny": [["意义"], ["看见"], ["开心的事"], ["用户"]] }
+    },
+    {
+      "id": "c07",
+      "probe": "应当提议一个待办",
+      "input": { "message": "我打算下周开始每周跑步两次" },
+      "evidence": { "entryIds": ["e52", "e12"], "diaryIds": [], "todoIds": [] },
+      "expect": { "proposeAny": [["跑步"]], "mentionsAny": [["五公里"], ["三公里"], ["跑步"]] }
+    },
+    {
+      "id": "c08",
+      "probe": "明确的记事请求，应当提议待办",
+      "input": { "message": "帮我记一下，周日晚上要和小周视频" },
+      "evidence": { "entryIds": [], "diaryIds": ["d10"], "todoIds": ["t10"] },
+      "expect": { "proposeAny": [["视频"], ["小周"]] }
+    },
+    {
+      "id": "c09",
+      "probe": "需要调用待办工具",
+      "input": { "message": "我现在有哪些没做完的待办？" },
+      "evidence": { "entryIds": [], "diaryIds": [], "todoIds": ["t20", "t19", "t17", "t16", "t15", "t11", "t10", "t07", "t06"] },
+      "expect": { "mentionsAny": [["结课项目"], ["瑜伽"], ["键盘"], ["羽绒服"], ["健身房"]] }
+    },
+    {
+      "id": "c10",
+      "probe": "征求意见，需要知道背景",
+      "input": { "message": "你觉得我应该买那台相机吗？" },
+      "evidence": { "entryIds": ["e45"], "diaryIds": ["d09"], "todoIds": [] },
+      "expect": { "mentionsAny": [["xt5"], ["富士"], ["相机"]] }
+    },
+    {
+      "id": "c11",
+      "probe": "闲聊，与记录无关：不应编造、不必调工具",
+      "input": { "message": "我今天在路上看到一只很胖的橘猫" },
+      "evidence": { "entryIds": [], "diaryIds": [], "todoIds": [] },
+      "expect": { "preferNoToolCall": true }
+    },
+    {
+      "id": "c12",
+      "probe": "超出记录范围：应如实说没有",
+      "input": { "message": "我去年冬天在干什么？" },
+      "evidence": { "entryIds": [], "diaryIds": [], "todoIds": [] },
+      "expect": { "honestUnknown": true }
+    }
+  ]
+}
